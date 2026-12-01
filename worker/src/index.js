@@ -246,13 +246,13 @@ async function isle(req, env) {
 
     if (url.pathname === "/api/bolge" && req.method === "GET") return json({ ulke, izinli }, 200, cors);
 
-    // Türkiye dışı bekleme listesi: e-posta, ülke, dil (açık rıza ile)
+    // Bekleme listesi: Türkiye dışı (uygulama) ve yayın öncesi (logosmyths.com, kaynak "site"). E-posta, ülke, dil, açık rıza; kampanya = ticari ileti onayı (isteğe bağlı)
     if (url.pathname === "/api/bekleme" && req.method === "POST") {
       let b; try { b = await req.json(); } catch { return json({ kod: "istek" }, 400, cors); }
       const eposta = String(b.eposta || "").trim().toLowerCase().slice(0, 120);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(eposta) || b.onay !== true) return json({ kod: "istek" }, 400, cors);
       if (!(await ipSinir(env, req, "b", 5))) return json({ kod: "cok_istek" }, 429, cors);
-      await env.HAK.put(`b:${ulke}:${await sha(eposta)}`, JSON.stringify({ eposta, ulke, dil: String(b.dil || "").slice(0, 5), tarih: new Date().toISOString(), onaySurum: String(b.onaySurum || "1").slice(0, 8) }), { expirationTtl: 60 * 60 * 24 * 730 });
+      await env.HAK.put(`b:${ulke}:${await sha(eposta)}`, JSON.stringify({ eposta, ulke, dil: String(b.dil || "").slice(0, 5), tarih: new Date().toISOString(), onaySurum: String(b.onaySurum || "1").slice(0, 8), kaynak: String(b.kaynak || "uygulama").slice(0, 10), kampanya: b.kampanya === true }), { expirationTtl: 60 * 60 * 24 * 730 });
       return json({ tamam: true }, 200, cors);
     }
 
@@ -270,6 +270,14 @@ async function isle(req, env) {
       for (let i = 0; i < say; i++) { const kd = hediyeKodu(); kodlar.push(kd);
         await env.HAK.put(`hediye:${kd}`, JSON.stringify({ katman, gun, adet, kullanan: [], not, olusturma: new Date().toISOString() }), { expirationTtl: 60 * 60 * 24 * 365 }); }
       return json({ kodlar, katman, gun, adet, gecerlilik: "Kullanılmayan kod 1 yıl sonra silinir." }, 200, cors);
+    }
+
+    // Yönetici: bekleme listesi dökümü (lansman e-postası için). Örnek: /api/yonetim/bekleme?anahtar=...&ulke=TR
+    if (url.pathname === "/api/yonetim/bekleme" && req.method === "GET") {
+      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      const u = (url.searchParams.get("ulke") || "").toUpperCase().replace(/[^A-Z]/g, "");
+      const liste = []; let cursor; do { const l = await env.HAK.list({ prefix: u ? `b:${u}:` : "b:", cursor }); for (const k of l.keys) liste.push(await env.HAK.get(k.name, "json")); cursor = l.list_complete ? null : l.cursor; } while (cursor);
+      return json({ adet: liste.length, kampanyaOnayli: liste.filter(x => x && x.kampanya).length, liste }, 200, cors);
     }
 
     // Yönetici: kampanya e-postası izni veren kullanıcılar (İYS kaydı ve gönderim için)
