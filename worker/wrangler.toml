@@ -18,7 +18,7 @@ id = "7b3423f6038e475f8588a349e479aa6f"
 [vars]
 # Uygulamanın yayınlandığı adres(ler), virgülle ayrılmış. Test için "*" kullanılabilir.
 # https://localhost: Android uygulaması (Capacitor) içinden gelen istekler
-ALLOWED_ORIGINS = "https://cekirdekdijital.github.io,https://localhost,https://logosmyths.com,https://www.logosmyths.com"
+ALLOWED_ORIGINS = "https://app.logosmyths.com,https://cekirdekdijital.github.io,https://localhost,https://logosmyths.com,https://www.logosmyths.com"
 # Firebase proje kimliği (Firebase konsolu > Proje ayarları > Proje kimliği). Boşsa hesap girişi sunucuda kapalıdır.
 FIREBASE_PROJECT_ID = "logos-87791"
 # Ödüllü reklamla ek okuma (Ücretsiz plan, Android). "1" açık, "0" kapalı.
