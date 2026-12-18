@@ -5,7 +5,7 @@
 // - Hesaplı kullanıcıların Firebase kimlik belgesini doğrular; hakları hesaba (uid) bağlar
 // Uç noktalar:  GET /api/hak   POST /api/okuma
 import D from "../../data/deste.json";
-import { KATMANLAR, OKUMALAR, UCRETLI, katmanId, PLAY_URUN, UCRETSIZ_REKLAMSIZ } from "../../shared/katmanlar.js";
+import { KATMANLAR, OKUMALAR, UCRETLI, katmanId, PLAY_URUN, UCRETSIZ_REKLAMSIZ, HAFTALIK_DERIN, KREDI_URUN, KREDI_BEDEL } from "../../shared/katmanlar.js";
 import { analyze, validatePicks, SIGN } from "../../shared/motor.js";
 import { buildPrompt } from "../../shared/prompt.js";
 import { DILLER, yerelIstem } from "../../shared/diller.js";
@@ -27,7 +27,7 @@ function corsHeaders(req, env) {
   const origin = req.headers.get("origin") || "";
   const izinli = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
   const ok = izinli.includes("*") || izinli.includes(origin);
-  return ok ? { "access-control-allow-origin": origin || "*", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-allow-headers": "content-type,authorization,x-logos-kod", "access-control-expose-headers": "x-mod,x-gun-kalan,x-hafta-kalan", vary: "origin" } : {};
+  return ok ? { "access-control-allow-origin": origin || "*", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-allow-headers": "content-type,authorization,x-logos-kod", "access-control-expose-headers": "x-mod,x-gun-kalan,x-hafta-kalan,x-kredi", vary: "origin" } : {};
 }
 
 // İstanbul saatine göre gün / ISO hafta / ay anahtarı
@@ -107,6 +107,15 @@ async function playOnayla(env, urun, token) {
   const r = await fetch(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PAKET}/purchases/subscriptions/${urun}/tokens/${encodeURIComponent(token)}:acknowledge`, { method: "POST", headers: { authorization: "Bearer " + await playErisim(env), "content-type": "application/json" }, body: "{}" });
   return r.ok;
 }
+// Tek seferlik ürün (okuma kredisi) sorgusu ve tüketme (tüketilince aynı paket yeniden satın alınabilir)
+async function playUrun(env, urun, token) {
+  const r = await fetch(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PAKET}/purchases/products/${urun}/tokens/${encodeURIComponent(token)}`, { headers: { authorization: "Bearer " + await playErisim(env) } });
+  if (!r.ok) throw new Error("Play ürün sorgusu: " + r.status); return r.json();
+}
+async function playTuket(env, urun, token) {
+  const r = await fetch(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PAKET}/purchases/products/${urun}/tokens/${encodeURIComponent(token)}:consume`, { method: "POST", headers: { authorization: "Bearer " + await playErisim(env) } });
+  return r.ok;
+}
 // Kullanıcı kimliğinin karması: satın almaya "obfuscatedAccountId" olarak eklenir; başka hesabın satın almasını kullanmayı önler
 const hesapKarmasi = async uid => { const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("logos:" + uid)); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 64); };
 const GECERLI_DURUM = ["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD", "SUBSCRIPTION_STATE_CANCELED"];
@@ -114,14 +123,15 @@ const GECERLI_DURUM = ["SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE
 function playKaydi(v) {
   const kalem = (v.lineItems || []).filter(l => PLAY_URUN[l.productId]).sort((a, b) => Date.parse(b.expiryTime) - Date.parse(a.expiryTime))[0];
   if (!kalem) return { hata: "urun_yok" };
-  return { katman: PLAY_URUN[kalem.productId], urun: kalem.productId, bitis: kalem.expiryTime, durum: v.subscriptionState, gecerli: GECERLI_DURUM.includes(v.subscriptionState) && Date.parse(kalem.expiryTime) > Date.now() };
+  const plan = kalem.offerDetails?.basePlanId === "haftalik" ? "haftalik" : "aylik"; // haftalık temel planda Derin sınırı haftalık sayılır
+  return { katman: PLAY_URUN[kalem.productId], urun: kalem.productId, plan, teklif: kalem.offerDetails?.offerId || "", bitis: kalem.expiryTime, durum: v.subscriptionState, gecerli: GECERLI_DURUM.includes(v.subscriptionState) && Date.parse(kalem.expiryTime) > Date.now() };
 }
 // Süresi dolan Play aboneliği saatte en çok bir kez Google'dan yeniden sorgulanır (yenilenmiş olabilir)
 async function playYenile(env, anahtar, a) {
   if (!a || a.kaynak !== "play" || !a.token || !env.PLAY_SERVICE_ACCOUNT) return a;
   if (a.kontrol && Date.now() - Date.parse(a.kontrol) < 3600e3) return a;
   try { const k = playKaydi(await playAbonelik(env, a.token)); if (k.hata) return a;
-    const yeni = { ...a, katman: k.katman, urun: k.urun, bitis: k.bitis, durum: k.durum, kontrol: new Date().toISOString() };
+    const yeni = { ...a, katman: k.katman, urun: k.urun, plan: k.plan, bitis: k.bitis, durum: k.durum, kontrol: new Date().toISOString() };
     await env.HAK.put(anahtar, JSON.stringify(yeni)); return yeni; }
   catch { return a; }
 }
@@ -134,7 +144,7 @@ async function katmanBul(env, kod, kim, cihaz) {
   const aboneKey = kim ? `abone:${kim.uid}` : cihaz ? `abone_c:${cihaz}` : null;
   if (aboneKey) { let a = await env.HAK.get(aboneKey, "json");
     if (a?.kaynak === "play" && !aktifAbone(a)) a = await playYenile(env, aboneKey, a);
-    if (aktifAbone(a)) return { katman: katmanId(a.katman), bitis: a.bitis || null, play: a.kaynak === "play" || undefined }; }
+    if (aktifAbone(a)) return { katman: katmanId(a.katman), bitis: a.bitis || null, play: a.kaynak === "play" || undefined, plan: a.plan === "haftalik" ? "haftalik" : "aylik" }; }
   // Hesapsızken cihaza tanımlanan plan (hediye kodu), kullanıcı giriş yapınca hesaba taşınır
   if (kim && cihaz) { const c = await env.HAK.get(`abone_c:${cihaz}`, "json");
     if (aktifAbone(c)) { const ttl = Math.max(120, Math.ceil((new Date(c.bitis || Date.now() + 864e5) - Date.now()) / 1000) + 86400);
@@ -164,12 +174,25 @@ async function sayaclar(env, sahip) {
   const z = zaman(); const key = `h:${sahip}`;
   const s = (await env.HAK.get(key, "json")) || {};
   return { z, key, gun: s.gun === z.gun ? s.gn || 0 : 0, hafta: s.hafta === z.hafta ? s.hn || 0 : 0, ay: s.ay === z.ay ? s.dn || 0 : 0,
+    dh: s.hafta === z.hafta ? s.dw || 0 : 0, // dh: bu haftaki Derin Okuma (haftalık planlar için)
     eg: s.gun === z.gun ? s.eg || 0 : 0, eh: s.hafta === z.hafta ? s.eh || 0 : 0 }; // eg/eh: reklamla kazanılan ek okumalar
 }
-function kalanlar(katman, c, kOzel) {
-  const k = kOzel || KATMANLAR[katman];
-  return { katman, gunluk: k.gunluk, haftalik: k.haftalik, derinAylik: k.derinAylik,
-    gunKalan: Math.max(0, k.gunluk - c.gun), haftaKalan: Math.max(0, k.haftalik - c.hafta), derinKalan: Math.max(0, k.derinAylik - c.ay) };
+// plan: "aylik" | "haftalik" (haftalık planda Derin sınırı HAFTALIK_DERIN, bu haftanın sayacıyla)
+function kalanlar(katman, c, kOzel, plan) {
+  const k = kOzel || KATMANLAR[katman]; const hafta = plan === "haftalik" && !kOzel && HAFTALIK_DERIN[katman] !== undefined;
+  const derinSinir = hafta ? HAFTALIK_DERIN[katman] : k.derinAylik, derinSay = hafta ? c.dh : c.ay;
+  return { katman, plan: hafta ? "haftalik" : "aylik", gunluk: k.gunluk, haftalik: k.haftalik, derinAylik: derinSinir, derinDonem: hafta ? "hafta" : "ay",
+    gunKalan: Math.max(0, k.gunluk - c.gun), haftaKalan: Math.max(0, k.haftalik - c.hafta), derinKalan: Math.max(0, derinSinir - derinSay) };
+}
+/* ---------- Okuma kredileri ----------
+   KV "kredi:<uid>" = { bakiye, alimlar: [{ urun, adet, siparis, tarih }] } (süresiz; hesap silinince silinir).
+   Kredi yalnızca plan hakları bittiğinde ve istenirse kullanılır: Tam Okuma 1, Derin Okuma 2 kredi. */
+const krediKey = uid => `kredi:${uid}`;
+async function krediOku(env, uid) { return (await env.HAK.get(krediKey(uid), "json")) || { bakiye: 0, alimlar: [] }; }
+async function krediEkle(env, uid, n, alim) {
+  const k = await krediOku(env, uid); k.bakiye = Math.max(0, (k.bakiye || 0) + n);
+  if (alim) k.alimlar = [...(k.alimlar || []), alim].slice(-100);
+  await env.HAK.put(krediKey(uid), JSON.stringify(k)); return k.bakiye;
 }
 
 /* ---------- Ödüllü reklam (AdMob, yalnız Android, yalnız Ücretsiz plan) ----------
@@ -340,9 +363,34 @@ async function isle(req, env) {
       const sahip = await env.HAK.get(tk); if (sahip && sahip !== kim.uid) return json({ kod: "baska_hesap" }, 403, cors);
       if (!k.gecerli) return json({ kod: "suresi_dolmus", durum: k.durum }, 400, cors);
       await env.HAK.put(tk, kim.uid);
-      await env.HAK.put(`abone:${kim.uid}`, JSON.stringify({ katman: k.katman, bitis: k.bitis, kaynak: "play", urun: k.urun, token, durum: k.durum, kontrol: new Date().toISOString() }));
+      const onay = b.onay && typeof b.onay === "object" ? { tarih: String(b.onay.tarih || "").slice(0, 30), surum: String(b.onay.surum || "").slice(0, 8) } : null; // cayma hakkı onayı (MSY md. 15/1-ğ)
+      await env.HAK.put(`abone:${kim.uid}`, JSON.stringify({ katman: k.katman, bitis: k.bitis, kaynak: "play", urun: k.urun, plan: k.plan, teklif: k.teklif, token, durum: k.durum, kontrol: new Date().toISOString(), ...(onay ? { caymaOnay: onay } : {}) }));
       if (v.acknowledgementState !== "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED") await playOnayla(env, k.urun, token).catch(() => {});
-      return json({ tamam: true, katman: k.katman, bitis: k.bitis }, 200, cors);
+      return json({ tamam: true, katman: k.katman, bitis: k.bitis, plan: k.plan }, 200, cors);
+    }
+
+    /* ---------- Okuma kredisi: tek seferlik satın almayı doğrula, krediyi hesaba yaz, satın almayı tüket ---------- */
+    if (url.pathname === "/api/kredi/dogrula" && req.method === "POST") {
+      const kim = await kimlikDogrula(req, env); if (!kim) return json({ kod: "giris_gerek" }, 401, cors);
+      let b; try { b = await req.json(); } catch { return json({ kod: "istek" }, 400, cors); }
+      const token = String(b.token || "").slice(0, 600), urun = String(b.urun || "");
+      if (!token || !KREDI_URUN[urun]) return json({ kod: "istek" }, 400, cors);
+      if (!env.PLAY_SERVICE_ACCOUNT) return json({ kod: "ayar_yok" }, 503, cors);
+      let v; try { v = await playUrun(env, urun, token); } catch (e) { return json({ kod: "play_hata", mesaj: String(e.message || e).slice(0, 120) }, 502, cors); }
+      if (v.purchaseState !== 0) return json({ kod: v.purchaseState === 2 ? "beklemede" : "iptal" }, 400, cors);
+      if (v.obfuscatedExternalAccountId && v.obfuscatedExternalAccountId !== await hesapKarmasi(kim.uid)) return json({ kod: "baska_hesap" }, 403, cors);
+      // Aynı satın alma belgesi yalnızca bir kez krediye çevrilir
+      const tk = "kt:" + (await hesapKarmasi("k:" + token)).slice(0, 40);
+      const sahip = await env.HAK.get(tk);
+      if (sahip && sahip !== kim.uid) return json({ kod: "baska_hesap" }, 403, cors);
+      let bakiye;
+      if (!sahip) {
+        await env.HAK.put(tk, kim.uid);
+        const onay = b.onay && typeof b.onay === "object" ? { tarih: String(b.onay.tarih || "").slice(0, 30), surum: String(b.onay.surum || "").slice(0, 8) } : null;
+        bakiye = await krediEkle(env, kim.uid, KREDI_URUN[urun], { urun, adet: KREDI_URUN[urun], siparis: String(v.orderId || "").slice(0, 60), tarih: new Date().toISOString(), ...(onay ? { caymaOnay: onay } : {}) });
+      } else bakiye = (await krediOku(env, kim.uid)).bakiye || 0;
+      if (v.consumptionState !== 1) await playTuket(env, urun, token).catch(() => {});
+      return json({ tamam: true, eklenen: sahip ? 0 : KREDI_URUN[urun], kredi: bakiye }, 200, cors);
     }
     /* ---------- Hesap verisi: profil, onaylar, kampanya izni, okuma geçmişi ----------
        KV: "hesap:<uid>" = {profil, guncelleme}, "gecmis:<uid>" = [okumalar], "pz:<uid>" = kampanya e-postası izni (yalnızca izin verenler) */
@@ -371,7 +419,7 @@ async function isle(req, env) {
       }
       // Hesap silme: sunucudaki tüm hesap verileri silinir (KVKK md. 7). Firebase hesabı uygulama tarafından ayrıca silinir.
       if (url.pathname === "/api/hesap" && req.method === "DELETE") {
-        await Promise.all([hk, gk, pk, `abone:${kim.uid}`, `h:u:${kim.uid}`].map(k => env.HAK.delete(k)));
+        await Promise.all([hk, gk, pk, `abone:${kim.uid}`, `h:u:${kim.uid}`, krediKey(kim.uid)].map(k => env.HAK.delete(k)));
         return json({ tamam: true }, 200, cors);
       }
       return json({ kod: "bulunamadi" }, 404, cors);
@@ -395,13 +443,14 @@ async function isle(req, env) {
       const kim = await kimlikDogrula(req, env);
       const pl = await katmanBul(env, url.searchParams.get("kod"), kim, cihaz);
       const rsH = url.searchParams.get("reklamsiz") === "1" && pl.katman === "ucretsiz" && !pl.sinirsiz; // reklam izni yok: haftada 7
-      const kal = pl.sinirsiz ? kalanlar("elmas", await sayaclar(env, pl.sayac || "tam"), tamSinir(env)) : kalanlar(pl.katman, await sayaclar(env, kim ? "u:" + kim.uid : cihaz), rsH ? UCRETSIZ_REKLAMSIZ : null);
+      const kal = pl.sinirsiz ? kalanlar("elmas", await sayaclar(env, pl.sayac || "tam"), tamSinir(env)) : kalanlar(pl.katman, await sayaclar(env, kim ? "u:" + kim.uid : cihaz), rsH ? UCRETSIZ_REKLAMSIZ : null, pl.plan);
       const sahipH = kim ? "u:" + kim.uid : cihaz; const cH = await sayaclar(env, sahipH);
       // reklamsiz=1: kullanıcı reklam iznini vermemiş; reklam ve reklamla ek okuma sunulmaz, günlük ücretsiz kısa okuma reklamsız açılır
       const reklamsiz = url.searchParams.get("reklamsiz") === "1";
       const reklam = reklamAktif(env) && pl.katman === "ucretsiz" && !pl.sinirsiz && !reklamsiz
         ? { reklam: true, reklamKredi: await reklamKredisi(env, sahipH), ekGunKalan: Math.max(0, REKLAM_EK_GUN - cH.eg), ekHaftaKalan: Math.max(0, REKLAM_EK_HAFTA - cH.eh) } : { reklam: false, reklamsiz };
-      return json({ ...kal, ...reklam, hesap: !!kim, tamErisim: !!pl.sinirsiz, bitis: pl.bitis || null, hediye: !!pl.hediye, play: !!pl.play }, 200, cors);
+      const kredi = kim ? (await krediOku(env, kim.uid)).bakiye || 0 : 0;
+      return json({ ...kal, ...reklam, kredi, hesap: !!kim, tamErisim: !!pl.sinirsiz, bitis: pl.bitis || null, hediye: !!pl.hediye, play: !!pl.play }, 200, cors);
     }
 
     if (url.pathname === "/api/okuma" && req.method === "POST") {
@@ -419,7 +468,7 @@ async function isle(req, env) {
       const pl = await katmanBul(env, b.kod, kim, cihaz); const katman = pl.katman;
       const k = pl.sinirsiz ? tamSinir(env) : katman === "ucretsiz" && b.reklamsiz === true ? UCRETSIZ_REKLAMSIZ : KATMANLAR[katman]; // reklam izni yoksa haftada 7
       const c = await sayaclar(env, pl.sinirsiz ? (pl.sayac || "tam") : kim ? "u:" + kim.uid : cihaz); // hesaplı kullanıcıda haklar hesaba bağlıdır
-      const kal = kalanlar(katman, c, k);
+      const kal = kalanlar(katman, c, pl.sinirsiz || (katman === "ucretsiz" && b.reklamsiz === true) ? k : null, pl.plan);
       // Hesapsız ücretsiz kullanımda cihaz kimliği değiştirilerek sınırın aşılmasını önlemek için IP başına günlük üst sınır
       const ipKey = !kim && katman === "ucretsiz" ? `ip:${req.headers.get("cf-connecting-ip") || "?"}:${c.z.gun}` : null;
       const ipSay = ipKey ? +(await env.HAK.get(ipKey)) || 0 : 0;
@@ -428,15 +477,21 @@ async function isle(req, env) {
       const sahip = pl.sinirsiz ? null : kim ? "u:" + kim.uid : cihaz;
       const reklamPlan = reklamAktif(env) && katman === "ucretsiz" && !pl.sinirsiz && b.reklamsiz !== true; // reklam izni yoksa ek okuma yok
       const kredi = reklamPlan ? await reklamKredisi(env, sahip) : 0;
-      let ekOkuma = false;
+      let ekOkuma = false, krediOkuma = 0, krediBakiye = 0; // krediOkuma: bu okumada harcanacak kredi
       if (kal.gunKalan <= 0 || kal.haftaKalan <= 0) {
         const ekVar = reklamPlan && c.eg < REKLAM_EK_GUN && c.eh < REKLAM_EK_HAFTA;
-        if (ekVar && kredi > 0) ekOkuma = true;
+        if (b.kredi === true && kim && !pl.sinirsiz) {
+          krediBakiye = (await krediOku(env, kim.uid)).bakiye || 0;
+          krediOkuma = b.mod === "derin" && krediBakiye >= KREDI_BEDEL.derin ? KREDI_BEDEL.derin : KREDI_BEDEL.tam;
+          if (krediBakiye < krediOkuma) return json({ kod: "kredi_yok", mesaj: "Okuma kredin kalmadı.", ...kal, kredi: krediBakiye }, 402, cors);
+        }
+        else if (ekVar && kredi > 0) ekOkuma = true;
         else return json({ kod: "hak_bitti", mesaj: kal.gunKalan <= 0 ? "Bugünkü okuma hakkın doldu." : "Bu haftaki okuma hakkın doldu.", ...kal, reklamla: ekVar }, 429, cors);
       }
       let mod = pl.sinirsiz && OKUMALAR[b.mod] ? b.mod : k.okuma; // tam erişimde istenen okuma türü denenebilir
       if (b.mod === "derin" && k.okuma === "tam" && kal.derinKalan > 0) mod = "derin";
-      if (mod === "derin" && kal.derinKalan <= 0) mod = "tam"; // Altın / Elmas aylık derin sınırı dolduysa tam okumaya düşer
+      if (mod === "derin" && kal.derinKalan <= 0) mod = "tam"; // Altın / Elmas derin sınırı dolduysa tam okumaya düşer
+      if (krediOkuma) mod = krediOkuma === KREDI_BEDEL.derin ? "derin" : "tam"; // kredili okuma: 1 kredi Tam, 2 kredi Derin
 
       const A = analyze(D, b.picks, P);
       const dil = DIL_PAKETI[b.dil] && DILLER[b.dil]?.hazir ? b.dil : "tr";
@@ -456,10 +511,11 @@ async function isle(req, env) {
       }
       // Hak, yapay zekâ yanıtı başladıktan sonra düşülür
       const derin = mod === "derin";
-      if (ipKey && !ekOkuma) await env.HAK.put(ipKey, String(ipSay + 1), { expirationTtl: 60 * 60 * 26 });
-      if (kredi > 0) await env.HAK.put(krediAnahtari(sahip), String(kredi - 1), { expirationTtl: 3600 }); // izlenen reklam bu okumada kullanıldı
-      const eskiSayac = { gun: c.z.gun, hafta: c.z.hafta, ay: c.z.ay, gn: c.gun, hn: c.hafta, dn: c.ay, eg: c.eg, eh: c.eh };
-      await env.HAK.put(c.key, JSON.stringify(ekOkuma ? { ...eskiSayac, eg: c.eg + 1, eh: c.eh + 1 } : { ...eskiSayac, gn: c.gun + 1, hn: c.hafta + 1, dn: c.ay + (derin ? 1 : 0) }), { expirationTtl: 60 * 60 * 24 * 40 });
+      if (ipKey && !ekOkuma && !krediOkuma) await env.HAK.put(ipKey, String(ipSay + 1), { expirationTtl: 60 * 60 * 26 });
+      if (kredi > 0 && !krediOkuma) await env.HAK.put(krediAnahtari(sahip), String(kredi - 1), { expirationTtl: 3600 }); // izlenen reklam bu okumada kullanıldı
+      const eskiSayac = { gun: c.z.gun, hafta: c.z.hafta, ay: c.z.ay, gn: c.gun, hn: c.hafta, dn: c.ay, dw: c.dh, eg: c.eg, eh: c.eh };
+      if (krediOkuma) await krediEkle(env, kim.uid, -krediOkuma); // plan sayaçları değişmez
+      else await env.HAK.put(c.key, JSON.stringify(ekOkuma ? { ...eskiSayac, eg: c.eg + 1, eh: c.eh + 1 } : { ...eskiSayac, gn: c.gun + 1, hn: c.hafta + 1, dn: c.ay + (derin ? 1 : 0), dw: c.dh + (derin ? 1 : 0) }), { expirationTtl: 60 * 60 * 24 * 40 });
 
       // Anthropic olay akışını düz metne çevir
       // Metin gelmeden biterse (ör. sınır, ret, akış hatası) uygulamaya "\u0001HATA:<sebep>" satırı gönderilir.
@@ -484,13 +540,14 @@ async function isle(req, env) {
             console.log("bos_yanit", durus, akisHata, mod);
             ctl.enqueue(enc.encode("\u0001HATA:" + (akisHata || durus || "bos")));
             // Yorum gelmediyse düşülen hak geri verilir
-            await env.HAK.put(c.key, JSON.stringify(eskiSayac), { expirationTtl: 60 * 60 * 24 * 40 });
-            if (ipKey && !ekOkuma) await env.HAK.put(ipKey, String(ipSay), { expirationTtl: 60 * 60 * 26 });
-            if (kredi > 0) await env.HAK.put(krediAnahtari(sahip), String(kredi), { expirationTtl: 3600 });
+            if (krediOkuma) await krediEkle(env, kim.uid, krediOkuma);
+            else await env.HAK.put(c.key, JSON.stringify(eskiSayac), { expirationTtl: 60 * 60 * 24 * 40 });
+            if (ipKey && !ekOkuma && !krediOkuma) await env.HAK.put(ipKey, String(ipSay), { expirationTtl: 60 * 60 * 26 });
+            if (kredi > 0 && !krediOkuma) await env.HAK.put(krediAnahtari(sahip), String(kredi), { expirationTtl: 3600 });
           }
         },
       });
-      return new Response(up.body.pipeThrough(ts), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-mod": mod, "x-gun-kalan": String(ekOkuma ? 0 : kal.gunKalan - 1), "x-hafta-kalan": String(ekOkuma ? kal.haftaKalan : kal.haftaKalan - 1), "x-ek-okuma": ekOkuma ? "1" : "0", ...cors } });
+      return new Response(up.body.pipeThrough(ts), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-mod": mod, "x-gun-kalan": String(ekOkuma ? 0 : kal.gunKalan - 1), "x-hafta-kalan": String(ekOkuma ? kal.haftaKalan : kal.haftaKalan - 1), "x-ek-okuma": ekOkuma ? "1" : "0", "x-kredi": krediOkuma ? String(krediBakiye - krediOkuma) : "", ...cors } });
     }
     return json({ kod: "yok", mesaj: "Bulunamadı." }, 404, cors);
   }

@@ -19,11 +19,26 @@ export const katmanId = k => KATMANLAR[k] ? k : ESKI[k] || "ucretsiz";
 // Türkiye fiyatları (KDV dahil, aylık). Diğer ülkelerde fiyat Google Play'den, yerel para birimiyle gelir.
 export const FIYAT_TR = { gumus: "124,99 TL", altin: "199,99 TL", elmas: "249,99 TL" };
 
-// Google Play abonelik ürünleri: ürün kimliği → katman. Her ürünün tek temel planı "aylik" (otomatik yenilenen, aylık).
+// Haftalık planlar (0.9.10): günlük/haftalık haklar aylıkla aynı; Derin Okuma sınırı aylık yerine haftalık sayılır.
+export const FIYAT_TR_HAFTA = { gumus: "34,99 TL", altin: "57,99 TL", elmas: "69,99 TL" };
+export const HAFTALIK_DERIN = { gumus: 0, altin: 2, elmas: 7 };
+
+// Google Play abonelik ürünleri: ürün kimliği → katman. Her üründe iki temel plan: "aylik" ve "haftalik" (otomatik yenilenen).
+// Altın'ın "aylik" temel planında ilk aboneliğe 3 günlük ücretsiz deneme teklifi (DENEME_TEKLIF) vardır.
 // Play Console > Para kazanın > Abonelikler bölümünde aynı kimliklerle oluşturulmalıdır.
 export const PLAY_URUN = { logos_gumus: "gumus", logos_altin: "altin", logos_elmas: "elmas" };
 export const PLAY_PLAN = "aylik";
+export const PLAY_PLANLAR = ["aylik", "haftalik"];
+export const DENEME_TEKLIF = "deneme-3gun";
 export const playUrunu = katman => Object.keys(PLAY_URUN).find(u => PLAY_URUN[u] === katman);
+
+// Okuma kredileri (tek seferlik, tüketilebilir ürünler). 1 kredi = 1 Tam Okuma, Derin Okuma 2 kredi.
+// Plan hakları bitince kullanılır; hesaba bağlıdır, süresi dolmaz.
+export const KREDI_URUN = { logos_kredi_3: 3, logos_kredi_10: 10, logos_kredi_25: 25 };
+export const FIYAT_KREDI = { logos_kredi_3: "34,99 TL", logos_kredi_10: "99,99 TL", logos_kredi_25: "224,99 TL" };
+export const KREDI_BEDEL = { tam: 1, derin: 2 };
+// Cayma hakkı onay metninin sürümü (Kullanım Koşulları 1.4, MSY md. 15/1-ğ)
+export const CAYMA_SURUM = "1";
 
 // Okuma türleri: hangi model, en fazla kaç token çıktı, hedef uzunluk.
 // Claude 5.5 modelleri varsayılan olarak önce "düşünür"; düşünme de max_tokens'tan harcar.

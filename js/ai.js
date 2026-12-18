@@ -86,7 +86,7 @@ export async function hakDurumu() {
   if (mod === "sunucu") {
     try {
       const r = await fetch(`${CONFIG.API_URL}/api/hak?cihaz=${encodeURIComponent(store.cihaz())}&kod=${encodeURIComponent(store.kod())}${reklamsizMi() ? "&reklamsiz=1" : ""}`, { headers: await baslik() });
-      if (r.ok) { const j = await r.json(); store.setKatman(j.katman); store.setBitis(j.bitis); try { localStorage.setItem("logos.play", j.play ? "1" : ""); } catch {} return j; }
+      if (r.ok) { const j = await r.json(); store.setKatman(j.katman); store.setBitis(j.bitis); try { localStorage.setItem("logos.play", j.play ? "1" : ""); localStorage.setItem("logos.kredi", String(j.kredi || 0)); } catch {} return j; }
       if (r.status === 451) return { ...yerelHak("ucretsiz"), gunKalan: 0, katman: store.katman(), bolge: true };
     } catch {}
     return { ...yerelHak(store.katman()), katman: store.katman(), cevrimdisi: true };
@@ -94,25 +94,28 @@ export async function hakDurumu() {
   return { ...yerelHak(store.katman()), katman: store.katman() };
 }
 
+// Son bilinen okuma kredisi bakiyesi (sunucudan /api/hak ile gelir; hesapsızken 0)
+export const krediBakiye = () => { try { return +localStorage.getItem("logos.kredi") || 0; } catch { return 0; } };
+
 /* ---------- Okuma isteği ---------- */
 export class OkumaHatasi extends Error { constructor(kod, mesaj) { super(mesaj); this.kod = kod; } }
 
 // D, A: Türkçe deste ve analiz (istem için) · Dy, Ay: seçili dildeki görüntüleme destesi ve analiz (demo için)
-export async function okumaIste({ D, A, Dy = D, Ay = A, dil = "tr", yerel = null, profil, picks, mod, gecmis = [], onText, signal }) {
+export async function okumaIste({ D, A, Dy = D, Ay = A, dil = "tr", yerel = null, profil, picks, mod, gecmis = [], kredi = false, onText, signal }) {
   const calisma = await calismaModu();
   const P = { burc: profil.burc, yk: profil.yk, ay: profil.ay || "", niyet: profil.niyet, soru: profil.soru };
 
   if (calisma === "sunucu") {
     const r = await fetch(`${CONFIG.API_URL}/api/okuma`, {
       method: "POST", signal, headers: await baslik({ "content-type": "application/json" }),
-      body: JSON.stringify({ cihaz: store.cihaz(), kod: store.kod(), profil: P, picks, mod, dil, gecmis, reklamsiz: reklamsizMi() }),
+      body: JSON.stringify({ cihaz: store.cihaz(), kod: store.kod(), profil: P, picks, mod, dil, gecmis, reklamsiz: reklamsizMi(), ...(kredi ? { kredi: true } : {}) }),
     });
     if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} throw new OkumaHatasi(j.kod || "sunucu", j.kod && t("hata." + j.kod) !== "hata." + j.kod ? t("hata." + j.kod) : j.mesaj || t("hata.sunucu")); }
     const reader = r.body.getReader(); const dec = new TextDecoder(); let text = "";
     for (;;) { const { done, value } = await reader.read(); if (done) break; text += dec.decode(value, { stream: true }); if (!text.includes("\u0001")) onText(text); }
     const hi = text.indexOf("\u0001HATA:");
     if (hi >= 0 || !text.trim()) { const neden = hi >= 0 ? text.slice(hi + 6).trim() : "bos"; console.warn("Logos yorum hatası:", neden); throw new OkumaHatasi("yz_hata", `${t("hata.yz_hata")} (${neden})`); }
-    return { text, mod: r.headers.get("x-mod") || mod };
+    const kk = r.headers.get("x-kredi"); return { text, mod: r.headers.get("x-mod") || mod, ...(kk ? { kredi: +kk } : {}) };
   }
 
   const kalan = yerelHak(store.katman());

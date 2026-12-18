@@ -22,7 +22,7 @@ export const store = {
   setBitis: b => set(K.bitis, b || null),
   hak: () => get(K.hak, {}),
   setHak: h => set(K.hak, h),
-  hepsiniSil: () => { try { Object.values(K).forEach(k => localStorage.removeItem(k)); } catch {} },
+  hepsiniSil: () => { try { [...Object.values(K), "logos.kredi", "logos.play"].forEach(k => localStorage.removeItem(k)); } catch {} },
 };
 
 // Geliştirici görünümü: app.config.js GELISTIRICI ya da bu cihazda adrese bir kez ?gelistirici=ac eklenerek açılır (?gelistirici=kapat ile kapanır).

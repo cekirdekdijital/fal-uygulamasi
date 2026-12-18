@@ -1,10 +1,11 @@
 // Uygulamanın ekranları ve akışı.
 import { CONFIG } from "../app.config.js";
-import { KATMANLAR, OKUMALAR, UCRETLI, FIYAT_TR } from "../shared/katmanlar.js";
+import { KATMANLAR, OKUMALAR, UCRETLI, FIYAT_TR, FIYAT_TR_HAFTA, KREDI_URUN, FIYAT_KREDI, CAYMA_SURUM } from "../shared/katmanlar.js";
 import { POS, SIGNS, SIGN, TAGS, NIYET, sunSign, analyze } from "../shared/motor.js";
 import { store, zamanAnahtarlari, gelistiriciAcik } from "./store.js";
-import { okumaIste, hakDurumu, calismaModu, OkumaHatasi, reklamOncesi, bolgeDurumu, beklemeKaydet, bildirGonder, hesapVerisi, profilGonder, gecmisGonder, hesapVerisiSil } from "./ai.js";
-import { dogumHaritasi, ILLER } from "../shared/natal.js";
+import { okumaIste, hakDurumu, calismaModu, OkumaHatasi, reklamOncesi, bolgeDurumu, beklemeKaydet, bildirGonder, hesapVerisi, profilGonder, gecmisGonder, hesapVerisiSil, krediBakiye } from "./ai.js";
+import { dogumHaritasi, ILLER, ilBul, yereldenUTC, gunesBoylami, ayBoylami, yukselenBoylami } from "../shared/natal.js";
+import { gok, harita, tohum, BURC_GLIF, istGun, gunKartiSira } from "../shared/harita.js";
 import * as H from "./hesap.js";
 import * as O from "./odeme.js";
 import * as R from "./reklam.js";
@@ -81,6 +82,7 @@ const ROUTES = { hosgeldin: viewHosgeldin, ana: viewAna, kartlar: viewKartlar, g
 let BEKLE = null, ILK = true;
 function go(h) { if (location.hash === "#" + h) route(); else location.hash = h; }
 function route() {
+  if (!D) return; // deste yüklenmeden (açılış sürerken) gelen adres değişikliği; init() sonunda route() çağrılır
   const [r, arg] = (location.hash.slice(1) || "ana").split("-");
   if ($("#dlg").open) $("#dlg").close();
   document.querySelector(".reading")?.remove(); document.body.style.overflow = "";
@@ -99,7 +101,7 @@ addEventListener("hashchange", route);
 
 /* ---------- Hoş geldin, giriş ve profil kurulumu ---------- */
 const GLIF = Object.fromEntries(SIGNS.map((s, i) => [s[0], String.fromCodePoint(0x2648 + i) + "︎"]));
-const ONAY_SURUM = "4", PAZ_SURUM = "2", RK_SURUM = "1"; // 4: aktarım rızası kaldırıldı, reklam izni ayrı ve isteğe bağlı (hukuk görüşü 26.11.2026)
+const ONAY_SURUM = "5", PAZ_SURUM = "2", RK_SURUM = "1"; // 5: Kullanım Koşulları 1.4 (haftalık planlar, deneme, okuma kredileri; 0.9.10) · 4: aktarım rızası kaldırıldı, reklam izni ayrı ve isteğe bağlı (26.11.2026)
 // Doğum tarihine göre yaş (tam yıl)
 function yas(dt) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dt || ""); if (!m) return null;
@@ -335,19 +337,16 @@ async function dilUygula(d) {
 }
 
 /* ---------- Ana sayfa ---------- */
-let SECIM = { niyet: "genel", soru: "", derin: false, kim: "ben", misafir: { ad: "", dt: "", yk: "", onay: false } };
-function gununKarti(burc) {
-  const g = zamanAnahtarlari().gun + burc; let h = 2166136261;
-  for (const ch of g) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
-  return D.cards[(h >>> 0) % D.cards.length];
-}
+let SECIM = { niyet: "genel", soru: "", derin: false, kim: "ben", kredi: false, krediDerin: false, misafir: { ad: "", dt: "", yk: "", onay: false } };
+// Günün kartı: Türkiye günüyle seçilir, aynı gün herkes aynı kartı görür (logosmyths.com ve paylaşım görseliyle aynı)
+const gununKarti = () => D.cards[gunKartiSira()];
 const halka = (kalan, top, et) => { const r = 22, C = 2 * Math.PI * r, f = top ? kalan / top : 1;
   return `<div class="ring"><svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="${r}" class="bg"/><circle cx="28" cy="28" r="${r}" class="fg" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - f)}"/></svg><b>${et ?? kalan}</b></div>`; };
 async function viewAna() {
   chrome(true, "ana"); const p = store.profil();
   if (CONFIG.MEDIA.homeBackground) $("#app").style.setProperty("--homebg", `url("${CONFIG.MEDIA.homeBackground}")`);
   const saat = new Date().getHours(); const selam = t(saat < 6 ? "ana.selamGece" : saat < 12 ? "ana.selamSabah" : saat < 18 ? "ana.selamGun" : "ana.selamAksam");
-  const g = store.gecmis().slice(0, 3); const gk = gununKarti(p.burc);
+  const g = store.gecmis().slice(0, 3); const gk = gununKarti();
   $("#view").innerHTML = `
    <section class="welcome">${SIGIL()}<div class="stack" style="gap:6px"><p class="muted">${selam}${p.ad ? ", " + esc(p.ad) : ""}</p>
      <div class="row"><span class="chip on">${burcAd(p.burc)}</span><span class="chip el-${SIGN[p.burc].el}">${elAd(SIGN[p.burc].el)}</span>${p.yk ? `<span class="chip">${t("ana.yukselen", { b: burcAd(p.yk) })}</span>` : ""}${DEV() && MODE !== "sunucu" ? `<span class="chip warn">${t("mod." + MODE)}</span>` : ""}</div></div></section>
@@ -363,11 +362,11 @@ async function viewAna() {
      <button class="btn primary block cta" id="basla" disabled><span>${t("ana.cta")}</span></button>
      <p class="small muted" id="hakNot"></p>
    </section>
-   <button class="daily" id="gun" style="--c:${TEMA[gk.set].renk}">${face(gk)}<div class="stack" style="gap:4px"><span class="lab">${t("ana.gununIsareti")} · ${SET[gk.set].diger}</span><b>${esc(gk.ad)}</b><span class="small muted">${esc(gk.dAnahtar)}</span>${gk.mitDers ? `<span class="small" style="color:var(--c)">${esc(gk.mitDers.split(/(?<=[.;。])\s*/)[0])}</span>` : ""}</div></button>
+   <button class="daily" id="gun" style="--c:${TEMA[gk.set].renk}">${face(gk)}<div class="stack" style="gap:4px"><span class="lab">${t("gk.kart")} · ${SET[gk.set].diger}</span><b>${esc(gk.ad)}</b><span class="small muted">${esc(gk.dAnahtar)}</span>${gk.mitDers ? `<span class="small" style="color:var(--c)">${esc(gk.mitDers.split(/(?<=[.;。])\s*/)[0])}</span>` : ""}</div></button>
    ${g.length ? `<section class="stack"><div class="row" style="justify-content:space-between"><h3>${t("ana.sonOkumalar")}</h3><a class="small" href="#gecmis" style="color:var(--blue)">${t("ana.tumu")}</a></div><div class="hist">${g.map(histItem).join("")}</div></section>` : ""}`;
   $$("#niyet button").forEach(b => b.onclick = () => { SECIM.niyet = b.dataset.k; $$("#niyet button").forEach(x => x.classList.toggle("on", x === b)); });
   $("#soru").oninput = e => SECIM.soru = e.target.value;
-  $("#gun").onclick = () => kartDetay(gk.kod);
+  $("#gun").onclick = () => gunPenceresi(gk);
   let hakVar = false, EK_ACIK = false; // EK_ACIK: reklamla açılan ek okuma bir sonraki okumada kullanılır
   const misafirGecerli = () => SECIM.kim !== "misafir" || (!!sunSign(SECIM.misafir.dt) && yetiskin(SECIM.misafir.dt) && SECIM.misafir.onay);
   const ctaGuncelle = () => { $("#basla").disabled = !(hakVar && misafirGecerli()); };
@@ -390,17 +389,26 @@ async function viewAna() {
   const h = await hakDurumu(); if (h.bolge) { BOLGE = { izinli: false }; return go("bolge"); } const k = KATMANLAR[h.katman];
   $("#quota").innerHTML = halka(h.gunKalan, h.gunluk, `${h.gunKalan}/${h.gunluk}`) + halka(h.haftaKalan, h.haftalik, `${h.haftaKalan}/${h.haftalik}`) + (h.derinAylik ? halka(h.derinKalan, h.derinAylik, `${h.derinKalan}/${h.derinAylik}`) : halka(0, 1, "–"));
   const var_ = h.gunKalan > 0 && h.haftaKalan > 0; hakVar = var_; ctaGuncelle();
+  const hafta = h.derinDonem === "hafta"; // haftalık planda Derin sınırı haftalık
+  SECIM.kredi = false; SECIM.krediDerin = false;
   if (k.okuma === "tam" && h.derinKalan > 0) {
-    $("#derinBox").innerHTML = `<label class="check"><input type="checkbox" id="derin" ${SECIM.derin ? "checked" : ""}> ${t("ana.derinKullan", { n: h.derinKalan })}</label>`;
+    $("#derinBox").innerHTML = `<label class="check"><input type="checkbox" id="derin" ${SECIM.derin ? "checked" : ""}> ${t(hafta ? "ana.derinKullanHafta" : "ana.derinKullan", { n: h.derinKalan })}</label>`;
     $("#derin").onchange = e => SECIM.derin = e.target.checked;
   } else SECIM.derin = false;
   const okumaTuru = k.okuma === "derin" && h.derinKalan <= 0 ? "tam" : k.okuma;
-  $("#hakNot").innerHTML = var_ ? t("ana.hakNot", { okuma: okumaAd(okumaTuru), katman: katmanAd(h.katman) }) + (k.okuma === "derin" && h.derinKalan <= 0 ? `<br>${t("ana.derinSinir")}` : "")
+  $("#hakNot").innerHTML = var_ ? t("ana.hakNot", { okuma: okumaAd(okumaTuru), katman: katmanAd(h.katman) }) + (k.okuma === "derin" && h.derinKalan <= 0 ? `<br>${t(hafta ? "ana.derinSinirHafta" : "ana.derinSinir")}` : "")
     : `${t(h.gunKalan <= 0 ? "ana.hakBittiGun" : "ana.hakBittiHafta")} ${h.katman !== "elmas" ? `<a href="#premium" style="color:var(--blue)">${t("ana.premiumIle")}</a>` : ""}`;
   // Ücretsiz planda (Android): hak varsa okumadan önce ödüllü reklam; hak bittiyse reklamla ek okuma açılabilir
   const reklamli = h.reklam && R.reklamVar();
   if (reklamli && var_) $("#hakNot").innerHTML += `<br><span class="small muted">${t("rk.bazNot")}</span>`;
   if (!var_ && h.reklamsiz && h.katman === "ucretsiz" && R.reklamDestek()) $("#hakNot").innerHTML += `<br><span class="small muted">${t("rk.izinNot")}</span>`;
+  // Okuma kredisi: plan hakları bittiyse kullanılabilir (Tam 1, Derin 2 kredi)
+  if (!var_ && h.kredi > 0 && MODE === "sunucu") {
+    $("#hakNot").innerHTML += `<div class="stack kredisec" style="gap:6px;margin-top:10px"><label class="check"><input type="checkbox" id="krK"> <span>${t("ana.krediOku", { n: h.kredi })}</span></label>
+      ${h.kredi >= 2 ? `<label class="check"><input type="checkbox" id="krD" disabled> <span>${t("ana.krediDerin")}</span></label>` : ""}<span class="small muted">${t("ana.krediNot")}</span></div>`;
+    $("#krK").onchange = e => { SECIM.kredi = e.target.checked; hakVar = SECIM.kredi || EK_ACIK; if ($("#krD")) { $("#krD").disabled = !SECIM.kredi; if (!SECIM.kredi) $("#krD").checked = SECIM.krediDerin = false; } ctaGuncelle(); };
+    $("#krD")?.addEventListener("change", e => SECIM.krediDerin = e.target.checked);
+  } else if (!var_ && h.hesap && O.odemeVar()) $("#hakNot").innerHTML += `<br><a href="#premium-kredi" style="color:var(--blue)">${t("ana.krediAl")}</a>`;
   if (!var_ && reklamli && h.ekGunKalan > 0 && h.ekHaftaKalan > 0) {
     $("#hakNot").innerHTML += `<div class="stack" style="gap:6px;margin-top:10px"><button class="btn block" id="ekReklam">▶︎ ${t("rk.ekAc")}</button>
       <span class="small muted">${t("rk.ekKalan", { g: h.ekGunKalan, h: h.ekHaftaKalan })}</span></div>`;
@@ -415,6 +423,7 @@ async function viewAna() {
     if (krizVar(SECIM.soru)) return krizPenceresi();
     $("#basla").disabled = true;
     let ok = true;
+    if (SECIM.kredi) { EK_ACIK = false; return okumaBaslat(); } // kredili okumada reklam yok
     if (reklamli && var_ && !EK_ACIK) { const s = await R.odulluReklam(hakDurumu); ok = s !== "iptal"; if (!ok) toast(t("rk.bazIptal")); }
     else if (!reklamli && !EK_ACIK) ok = await reklamOncesi(h.katman);
     EK_ACIK = false; ctaGuncelle(); if (ok) okumaBaslat();
@@ -512,6 +521,7 @@ async function acilis(picks) {
   const kisi = M ? { ad: M.ad, dt: M.dt, yk: M.yk, burc: sunSign(M.dt) } : p;
   const P = { ...kisi, niyet: SECIM.niyet, soru: SECIM.soru.trim() };
   const k = KATMANLAR[store.katman()]; let mod = k.okuma === "tam" && SECIM.derin ? "derin" : k.okuma;
+  const kredi = !!SECIM.kredi; if (kredi) mod = SECIM.krediDerin ? "derin" : "tam"; SECIM.kredi = false; SECIM.krediDerin = false;
   const tOk = DEV() ? testOkuma() : ""; if (tOk) mod = tOk; // geliştirici görünümü: okuma türü denemesi (sunucu yalnızca tam erişim kodunda uygular)
   const A = analyze(D, picks, P); const B = baskinSet(A.cs); koruyucuOnYukle(B.set);
   const At = analyze(DT, picks, P); const yerel = yerelIstem(aktifDil(), metinler(), kartCevirisi(), At.cs);
@@ -523,13 +533,14 @@ async function acilis(picks) {
   // Yorum isteği açılış animasyonu başlamadan gönderilir; bekleme animasyonun arkasında kalır.
   CTL?.abort(); CTL = new AbortController(); const t0 = performance.now(); let tIlk = null;
   const LIVE = window.__LIVE = { id, text: "", bitti: false };
-  okumaIste({ D: DT, A: At, Dy: D, Ay: A, dil: aktifDil(), yerel, profil: P, picks, mod, gecmis: onceki, signal: CTL.signal, onText: text => {
+  okumaIste({ D: DT, A: At, Dy: D, Ay: A, dil: aktifDil(), yerel, profil: P, picks, mod, gecmis: onceki, kredi, signal: CTL.signal, onText: text => {
     if (tIlk === null) tIlk = performance.now();
     LIVE.text = text; const out = $("#aiout"); if (out && LIVE.id === id) { out.innerHTML = mdAkan(text); oracleKapat(); }
   } }).then(r => {
     LIVE.bitti = true; const baslik = (r.text.match(/^#\s+(.+)$/m) || [])[1] || t("genel.okuma");
     store.updateGecmis(id, { metin: r.text, baslik, mod: r.mod, durum: "tamam", sure: { ilk: tIlk ? Math.round(tIlk - t0) : null, toplam: Math.round(performance.now() - t0) }, demo: !!r.demo });
     if (H.kullanici() && !r.demo) gecmisGonder(store.gecmis());
+    if (!r.demo) degerlendirmeIste();
     if (location.hash === "#sonuc-" + id) { ortam.durdur(3); sis.surekli(0); viewSonuc(id, true); ses.tamam(); }
   }).catch(e => {
     LIVE.bitti = true; ortam.durdur(); sis.surekli(0); store.updateGecmis(id, { durum: "hata", hata: e instanceof OkumaHatasi ? e.message : t("hata.genel"), hataKod: e.kod });
@@ -589,7 +600,7 @@ function viewSonuc(id, yenile) {
    <section class="panel reading-text">
     <div class="oracle ${metin || r.durum !== "bekliyor" ? "hidden" : ""}" id="oracle">${W ? `<video src="${W}" autoplay muted loop playsinline></video>` : SIGIL("small spin")}<span id="obek">${t("bek.1")}</span></div>
     <div class="aiout" id="aiout">${metin ? (akiyor ? mdAkan(metin) : md(metin)) : ""}</div>
-    <div class="feragat ${r.metin ? "" : "hidden"}" id="feragat"><span>${t("sn.sorumluluk")}</span>${r.metin ? `<button class="bildir" id="bildir" ${r.bildirildi ? "disabled" : ""}>${t(r.bildirildi ? "bd.bildirildi" : "bd.dugme")}</button>` : ""}</div>
+    <div class="feragat" id="feragat"><span>${t("sn.sorumluluk")}</span>${r.metin ? `<button class="bildir" id="bildir" ${r.bildirildi ? "disabled" : ""}>${t(r.bildirildi ? "bd.bildirildi" : "bd.dugme")}</button>` : ""}</div>
     ${r.durum === "hata" ? `<p class="note" style="border-color:var(--warn)">${esc(r.hata)}</p>` : ""}
     ${DEV() && r.sure ? `<p class="small muted" style="margin-top:12px">${t("sn.sure", { ilk: (r.sure.ilk / 1000 || 0).toFixed(1), top: (r.sure.toplam / 1000).toFixed(1) })}${r.demo ? " · demo" : ""}</p>` : ""}
    </section>
@@ -622,6 +633,167 @@ function kartDetay(kod, okumadaki, i) {
    ${c.hikaye ? `<div><div class="lab">${t("kd.hikaye")}</div><p class="read">${esc(c.hikaye)}</p></div>` : ""}
    ${o || !c.poz ? "" : `<div style="overflow-x:auto"><table class="t"><tr><th>${t("kd.pozisyon")}</th><th>${konum("D")}</th><th>${konum("Y")}</th></tr>${POS.map((p, j) => `<tr><td>${posAd(j)}</td><td>${esc(c.poz[p.ad]?.D)}</td><td>${esc(c.poz[p.ad]?.Y)}</td></tr>`).join("")}</table></div>`}
    ${c.ceviriEksik?.length ? ceviriNot() : ""}`);
+}
+
+/* ---------- Günün kartı penceresi ve 9:16 paylaşım görseli ---------- */
+// Harita metinleri (Ay düğümü yorumları, gezegen ve Ay evresi adları): data/harita/<dil>.json
+const HMET = {};
+async function haritaMetni() {
+  const d = aktifDil(); if (HMET[d]) return HMET[d];
+  try { HMET[d] = await (await fetch(`data/harita/${d}.json`)).json(); } catch { HMET[d] = d === "tr" ? null : await (async () => { try { return await (await fetch("data/harita/tr.json")).json(); } catch { return null; } })(); }
+  return HMET[d];
+}
+const m360 = x => ((x % 360) + 360) % 360;
+const burcNo = lon => Math.floor(m360(lon) / 30) % 12;
+const resimYukle = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+function satirlar(x, metin, gen, enCok) {
+  const k = String(metin || "").split(/\s+/), s = []; let a = "";
+  for (const w of k) { const d = a ? a + " " + w : w; if (x.measureText(d).width > gen && a) { s.push(a); a = w; } else a = d; }
+  if (a) s.push(a);
+  if (s.length > enCok) { s.length = enCok; let son = s[enCok - 1]; while (x.measureText(son + "…").width > gen && son.includes(" ")) son = son.replace(/\s+\S+$/, ""); s[enCok - 1] = son + "…"; }
+  return s;
+}
+const yuvarla = (x, a, b, w, h, r) => { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); };
+const gokOzet = (G, M) => `☉︎ ${burcAd(SIGNS[burcNo(G.gunes)][0])} · ☽︎ ${burcAd(SIGNS[burcNo(G.ay)][0])}${M ? ` · ${M.evreler[Math.floor(m360(G.uz + 22.5) / 45) % 8]}` : ""} · %${G.aydin}`;
+
+async function gunPenceresi(c) {
+  const T = TEMA[c.set], simdi = Date.now(), G = gok(simdi), gun = istGun(simdi), M = await haritaMetni();
+  openDialog(`<div class="lab" style="color:${T.renk}">${t("gk.kart")} · ${esc(tarihYaz(new Date(simdi).toISOString()))}</div><h2>${esc(c.ad)}</h2>`, `<div class="stack gunkart" style="gap:14px">
+    <canvas id="gkH" class="gk-harita" width="600" height="600" aria-hidden="true"></canvas>
+    <p class="small muted" style="text-align:center;margin-top:-6px">${esc(gokOzet(G, M))}</p>
+    <div class="dcard">${face(c)}<div class="stack" style="gap:6px"><b>${esc(c.dAnahtar)}</b><span class="small muted">${esc(setAd(SET[c.set]))} · ${esc(mitAd(c.set))}</span></div></div>
+    <div class="mit" style="border-color:${T.renk}"><div class="lab">${t("gk.reh")}</div>
+      <div class="row" style="gap:12px;align-items:center;flex-wrap:nowrap"><img class="gk-kor" src="${korGorsel(c.set)}" alt=""><b>${esc(c.mitFigur[0] || "")}</b></div>
+      ${c.mitDers ? `<p class="read">${esc(c.mitDers)}</p>` : ""}</div>
+    <p class="small muted">${t("gk.alt")}</p>
+    <div class="row" style="gap:10px"><button class="btn primary" id="gkP">↗︎ ${t("gk.paylas")}</button><button class="btn ghost" id="gkD">${t("gk.detay")}</button></div>
+    <p class="small muted" id="gkM" role="status"></p></div>`);
+  const hc = $("#gkH"); harita(hc.getContext("2d"), 300, 300, 296, G, gun, 2);
+  $("#gkD").onclick = () => kartDetay(c.kod);
+  $("#gkP").onclick = async e => {
+    const b = e.currentTarget; b.disabled = true; $("#gkM").textContent = t("gk.hazirlaniyor");
+    try {
+      const cv = await hikayeCiz(c, G, gun, M);
+      const s = await gorselPaylas(cv, `logos-${new Date(simdi + 3 * 36e5).toISOString().slice(0, 10)}.png`);
+      $("#gkM").textContent = s === "indirildi" || s === "hata" ? t("gk.hata") : "";
+    } catch { $("#gkM").textContent = t("gk.hata"); }
+    b.disabled = false;
+  };
+}
+
+// 1080×1920 hikâye görseli: tarih, günün yıldız haritası, günün kartı ve mitolojik yol gösterici
+async function hikayeCiz(c, G, gun, M) {
+  const W = 1080, H = 1920, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const x = cv.getContext("2d"), rtl = document.documentElement.dir === "rtl", lg = aktifDil(), renk = TEMA[c.set].renk;
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const fd = css("--f-display") || '"Cinzel",Georgia,serif', fr = css("--f-read") || '"Alegreya",Georgia,serif', fu = css("--f-ui") || '"Alegreya Sans",system-ui,sans-serif';
+  try { await Promise.race([Promise.all([`700 40px ${fd}`, `400 30px ${fr}`, `italic 400 30px ${fr}`, `600 26px ${fu}`].map(f => document.fonts.load(f, c.ad))), sleep(2500)]); } catch {}
+  const [kimg, gimg] = await Promise.all([resimYukle(img(c.kod)), resimYukle(korGorsel(c.set))]);
+  const X = (a, w = 0) => rtl ? W - a - w : a;
+  const bg = x.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#0b0e1f"); bg.addColorStop(.5, "#161b3a"); bg.addColorStop(1, "#0b0e1f");
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  const rnd = tohum(gun * 31 + 7);
+  for (let i = 0; i < 220; i++) { const b = rnd(); x.fillStyle = `rgba(241,234,219,${.15 + b * .5})`; x.beginPath(); x.arc(rnd() * W, rnd() * H, b > .95 ? 2.4 : 1.1, 0, 7); x.fill(); }
+  x.textAlign = "center"; x.textBaseline = "alphabetic"; x.direction = "ltr";
+  x.fillStyle = "#c9a85a"; x.font = `700 46px "Cinzel",serif`; x.letterSpacing = "14px"; x.fillText("LOGOS", W / 2 + 7, 96); x.letterSpacing = "0px";
+  x.direction = rtl ? "rtl" : "ltr";
+  x.fillStyle = "#a3a5c4"; x.font = `500 30px ${fu}`; x.fillText(tarihYaz(new Date().toISOString()), W / 2, 146);
+  harita(x, W / 2, 470, 280, G, gun, 2.2);
+  x.textAlign = "center"; x.fillStyle = "#d8cfbb"; x.font = `400 30px ${fr}`; x.fillText(gokOzet(G, M), W / 2, 802);
+  const etiket = (s, y) => { x.textAlign = "start"; x.fillStyle = "#c9a85a"; x.font = `600 26px ${fu}`; x.letterSpacing = rtl ? "0px" : "5px"; x.fillText(rtl ? s : s.toLocaleUpperCase(lg), X(90), y); x.letterSpacing = "0px"; };
+  etiket(t("gk.kart"), 880);
+  const kw = 360, kh = 576, ky = 910, kx = X(90, kw);
+  x.save(); x.shadowColor = renk; x.shadowBlur = 50; x.fillStyle = "#000"; yuvarla(x, kx, ky, kw, kh, 22); x.fill(); x.restore();
+  x.save(); yuvarla(x, kx, ky, kw, kh, 22); x.clip(); if (kimg) x.drawImage(kimg, kx, ky, kw, kh); x.restore();
+  x.strokeStyle = renk + "aa"; x.lineWidth = 3; yuvarla(x, kx, ky, kw, kh, 22); x.stroke();
+  const sx = X(490), sg = 500; let y = 960;
+  x.textAlign = "start"; x.fillStyle = "#f1eadb"; x.font = `700 48px ${fd}`;
+  satirlar(x, c.ad, sg, 4).forEach(s => { x.fillText(s, sx, y); y += 60; });
+  y += 14; x.fillStyle = renk; x.fillRect(rtl ? sx - 80 : sx, y, 80, 3); y += 54;
+  x.fillStyle = "#d8cfbb"; x.font = `italic 400 34px ${fr}`;
+  satirlar(x, c.dAnahtar, sg, 3).forEach(s => { x.fillText(s, sx, y); y += 46; });
+  y += 22; x.fillStyle = "#a3a5c4"; x.font = `600 26px ${fu}`;
+  satirlar(x, `${setAd(SET[c.set])} · ${mitAd(c.set)}`, sg, 2).forEach(s => { x.fillText(s, sx, y); y += 36; });
+  etiket(t("gk.reh"), 1560);
+  const gr = 84, gx = rtl ? W - 90 - gr : 90 + gr, gy = 1690;
+  x.save(); x.beginPath(); x.arc(gx, gy, gr, 0, 7); x.fillStyle = "#1b2145"; x.fill(); x.clip();
+  if (gimg) { const s = gr * 2 / Math.min(gimg.width, gimg.height) * 1.05; x.drawImage(gimg, gx - gimg.width * s / 2, gy - gimg.height * s / 2 + 8, gimg.width * s, gimg.height * s); }
+  x.restore(); x.strokeStyle = renk; x.lineWidth = 3; x.beginPath(); x.arc(gx, gy, gr, 0, 7); x.stroke();
+  const tx = X(290), tg = 700; y = 1628;
+  x.textAlign = "start"; x.fillStyle = "#f1eadb"; x.font = `700 36px ${fd}`;
+  satirlar(x, c.mitFigur[0] || "", tg, 2).forEach(s => { x.fillText(s, tx, y); y += 46; });
+  x.fillStyle = "#d8cfbb"; x.font = `400 29px ${fr}`;
+  satirlar(x, c.mitDers || "", tg, y > 1680 ? 3 : 4).forEach(s => { x.fillText(s, tx, y + 4); y += 38; });
+  x.textAlign = "center"; x.fillStyle = "#c9a85a"; x.font = `600 30px ${fu}`;
+  x.fillText(`${t("gk.cta")} · logosmyths.com`, W / 2, 1862);
+  x.fillStyle = "#a3a5c4"; x.font = `400 22px ${fu}`; x.fillText(t("gk.uyari"), W / 2, 1898);
+  return cv;
+}
+
+// Görseli paylaş: Android'de Capacitor Share + Filesystem; tarayıcıda Web Share, olmazsa indir.
+// Döner: "tamam" | "iptal" | "indirildi" | "hata"
+async function gorselPaylas(cv, ad) {
+  const C = window.Capacitor;
+  if (C?.isNativePlatform?.()) {
+    const FS = C.Plugins?.Filesystem || C.registerPlugin?.("Filesystem"), SH = C.Plugins?.Share || C.registerPlugin?.("Share");
+    try {
+      const { uri } = await FS.writeFile({ path: ad, data: cv.toDataURL("image/png").split(",")[1], directory: "CACHE" });
+      await SH.share({ title: "Logos", text: "logosmyths.com", files: [uri], dialogTitle: t("gk.paylas") });
+      return "tamam";
+    } catch (e) { return /cancel|iptal/i.test(String(e?.message || e)) ? "iptal" : "hata"; }
+  }
+  const b = await new Promise(ok => cv.toBlob(ok, "image/png")); if (!b) return "hata";
+  const f = new File([b], ad, { type: "image/png" });
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: "Logos", text: "logosmyths.com" }); return "tamam"; } catch { return "iptal"; } }
+  const u = URL.createObjectURL(b), a = document.createElement("a"); a.href = u; a.download = ad; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+  return "indirildi";
+}
+
+/* ---------- Profil: doğum haritası, Kuzey Ay Düğümü (amaç), Güney Ay Düğümü (karmik geçmiş) ---------- */
+// Hesap cihazda yapılır. Güneş, Ay ve yükselen natal.js'in hassas hesabıyla; gezegenler ve düğümler harita.js ile.
+function natalHesap(p) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p?.dt || "")) return null;
+  const saatVar = /^\d{1,2}:\d{2}$/.test(p.saat || ""), zt = yereldenUTC(p.dt, saatVar ? p.saat : "12:00");
+  const G = gok(zt, true); G.cisimler[0][2] = gunesBoylami(zt); G.cisimler[1][2] = ayBoylami(zt);
+  const yer = saatVar ? ilBul(p.il) : null; let yk = yer ? yukselenBoylami(zt, yer[1], yer[2]) : null;
+  // Elle düzeltilmiş yükselen: çizgi çizilmez, evler o burçtan başlar
+  let ykBurc = yk !== null ? burcNo(yk) : null; const elle = SIGNS.findIndex(s => s[0] === p.yk);
+  if (p.ykElle && elle >= 0) { ykBurc = elle; yk = null; }
+  const [y, a, g] = p.dt.split("-").map(Number);
+  return { G, yk, ykBurc, saatVar, tohum: y * 400 + a * 31 + g };
+}
+async function natalCiz(p) {
+  const kutu = $("#natal"); if (!kutu) return;
+  const N = natalHesap(p);
+  if (!N) { kutu.innerHTML = `<h3>${t("nh.baslik")}</h3><p class="small muted">${t("nh.bos")}</p><a class="btn" href="#profil-duzenle">✎ ${t("pr.duzenle")}</a>`; return; }
+  const M = await haritaMetni(); if (!M || !$("#natal")) return;
+  const kN = burcNo(N.G.dugum), gN = (kN + 6) % 12, ev = lon => N.ykBurc === null ? "" : ` · ${t("nh.ev", { n: ((burcNo(lon) - N.ykBurc + 12) % 12) + 1 })}`;
+  const kart = (tur, b, ust, metin) => { const s = M.set[b], sid = "S" + (s + 1);
+    return `<div class="nh-kart" style="--c:${TEMA[sid].renk}"><img src="${korGorsel(sid)}" alt=""><div class="stack" style="gap:4px">
+      <span class="lab">${t(tur === "k" ? "nh.kuzey" : "nh.guney")}</span><b>${tur === "k" ? "☊︎" : "☋︎"} ${esc(t("nh.burcta", { b: burcAd(SIGNS[b][0]) }))}</b>
+      <span class="small muted">${esc(M.fig[b])} · ${esc(mitAd(sid))}</span>${ust ? `<span class="small" style="color:var(--c)">${t("nh.arketip")}: <b>${esc(ust)}</b></span>` : ""}
+      <p class="read small">${esc(metin)}</p></div></div>`; };
+  kutu.innerHTML = `<div class="row" style="justify-content:space-between"><h3>${t("nh.baslik")}</h3><span class="chip on">${t("nh.yeni")}</span></div>
+    <canvas id="nhC" class="nh-harita" width="600" height="600" aria-hidden="true"></canvas>
+    <details class="nh-detay"><summary class="small">${t("nh.liste")}</summary><ul class="nh-liste">${N.G.cisimler.map(([gl, , lon], i) =>
+      `<li><b>${gl}︎</b> ${esc(M.gez[i])}: ${BURC_GLIF[burcNo(lon)]} ${esc(burcAd(SIGNS[burcNo(lon)][0]))} ${Math.floor(m360(lon) % 30)}°${i < 9 ? ev(lon) : ""}</li>`).join("")}</ul>
+      ${N.ykBurc !== null ? `<p class="small muted">${t("nh.evNot")}</p>` : ""}</details>
+    ${N.saatVar && N.ykBurc !== null ? "" : `<p class="small muted">${t("nh.saatYok")}</p>`}
+    ${kart("k", kN, "", M.amac[kN])}${kart("g", gN, M.arketip[gN], M.gecmis[gN])}
+    <p class="note small">${t("nh.uyari")}</p>`;
+  harita($("#nhC").getContext("2d"), 300, 300, 296, N.G, N.tohum, 2, N.yk);
+}
+
+// Uygulama içi değerlendirme isteği (Google Play In-App Review): 3. tamamlanan okumadan sonra, en çok 60 günde bir.
+// Google gösterip göstermemeye kendisi karar verir; sonuç bildirilmez.
+function degerlendirmeIste() {
+  const C = window.Capacitor; if (!C?.isNativePlatform?.()) return;
+  const n = store.gecmis().filter(r => r.durum === "tamam" && !r.demo).length;
+  let son = 0; try { son = +localStorage.getItem("logos.degerlendirme") || 0; } catch {}
+  if (n < 3 || Date.now() - son < 60 * 864e5) return;
+  const P = C.Plugins?.InAppReview || C.registerPlugin?.("InAppReview"); if (!P?.requestReview) return;
+  try { localStorage.setItem("logos.degerlendirme", String(Date.now())); } catch {}
+  setTimeout(() => P.requestReview().catch(() => {}), 4000);
 }
 
 /* ---------- Kütüphane ---------- */
@@ -673,7 +845,7 @@ function hesapOlaylari() {
   $("#hsG")?.addEventListener("click", () => googleGiris(() => girisSonrasi(true, "profil")));
   $("#hsDgT")?.addEventListener("click", async () => { try { await H.dogrulamaGonder(aktifDil()); toast(t("hs.dogrulaGonderildi")); } catch (e) { hata(e); } });
   $("#hsDgY")?.addEventListener("click", async () => { try { await H.dogrulamaYenile(); route(); } catch (e) { hata(e); } });
-  $("#hsCik")?.addEventListener("click", async () => { await H.cikisYap(); store.setKatman("ucretsiz"); store.setBitis(null); toast(t("hs.cikildi")); route(); });
+  $("#hsCik")?.addEventListener("click", async () => { await H.cikisYap(); store.setKatman("ucretsiz"); store.setBitis(null); try { localStorage.removeItem("logos.kredi"); } catch {} toast(t("hs.cikildi")); route(); });
   $("#hsSil")?.addEventListener("click", () => {
     $("#hsSilOnay").innerHTML = `<p class="small">${t("hs.silUyari")}</p>${H.googleHesabi() ? "" : `<label class="f">${t("hs.sifre")}<input id="hsSilP" type="password" autocomplete="current-password"></label>`}
       <div class="row"><button class="btn primary" id="hsSilE">${t("pr.silEvet")}</button><button class="btn ghost" id="hsSilH">${t("genel.vazgec")}</button></div>`;
@@ -763,11 +935,13 @@ function viewProfil(alt) {
      <div><b data-say="${st.okuma}">0</b><span>${t("pr.stOkuma")}</span></div>
      <div><b data-say="${st.seri}">0</b><span>${t("pr.stSeri")}</span></div>
      <div>${st.kart ? `<b class="kucuk">${esc(st.kart.ad)}</b>` : `<b class="kucuk">—</b>`}<span>${t("pr.stKart")}</span></div></section>
+   <section class="panel stack natal" id="natal"></section>
    ${u || !H.hesapAcik() || MODE !== "sunucu" ? "" : `<section class="panel row hesapcagri"><div class="stack" style="gap:2px"><b>${t("pr.hesapBaslik")}</b><span class="small muted">${t("pr.hesapAlt")}</span></div><button class="btn google" id="hsG2">${GOOGLE_SVG}</button></section>`}
    <section class="panel ayarlar">
      ${hesapSatiri()}
      <details class="ayar"><summary><span>${t("pr.planHediye")}</span><span class="muted small">${katmanAd(k)}</span></summary><div class="stack ayar-ic">
        ${k !== "ucretsiz" && store.bitis() ? `<span class="small muted">${t("hd.bitis", { t: tarihYaz(store.bitis()) })}</span>` : ""}
+       ${u && krediBakiye() > 0 ? `<span class="small">${t("pr.kredi", { n: krediBakiye() })}</span>` : ""}
        <a class="btn" href="#premium">${t("pr.planlar")}</a>${hediyeKutusu()}</div></details>
      ${H.kullanici() ? `<details class="ayar"><summary><span>${t("pr.bildirim")}</span><span class="muted small">${t(pz ? "pr.acik" : "pr.kapali")}</span></summary><div class="stack ayar-ic">
        <label class="check"><input type="checkbox" id="pzK" ${pz ? "checked" : ""}> <span>${t("kr.pazarlama")}</span></label>
@@ -791,6 +965,7 @@ function viewProfil(alt) {
   $$(".pstat b[data-say]").forEach(b => { const hedef = +b.dataset.say; if (azHareket() || !hedef) { b.textContent = hedef; return; }
     let i = 0; const adim = Math.max(1, Math.ceil(hedef / 20)); const z = setInterval(() => { i = Math.min(hedef, i + adim); b.textContent = i; if (i >= hedef) clearInterval(z); }, 40); });
   $("#dilB").onclick = dilSecici;
+  natalCiz(p);
   $$("[data-hk]").forEach(b => b.onclick = () => hukukMetni(b.dataset.hk));
   hesapOlaylari();
   $("#hsG2")?.addEventListener("click", () => googleGiris(() => girisSonrasi(true, "profil")));
@@ -822,38 +997,62 @@ function viewRehber() {
 }
 
 /* ---------- Planlar ---------- */
-function viewPremium() {
-  chrome(true, "profil"); const k = store.katman();
+let PLAN_DONEM = "aylik"; // Planlar sayfasında seçili dönem: "aylik" | "haftalik"
+function viewPremium(alt) {
+  chrome(true, "profil"); const k = store.katman(), u = H.kullanici();
   let playAbone = false; try { playAbone = localStorage.getItem("logos.play") === "1"; } catch {}
-  const satin = O.odemeVar(), android = !!window.Capacitor?.isNativePlatform?.();
+  const satin = O.odemeVar(), android = !!window.Capacitor?.isNativePlatform?.(), hafta = PLAN_DONEM === "haftalik";
   // İlk aşamada hizmet yalnızca Türkiye'de: TL fiyat (KDV dahil). Android'de Google Play'in gösterdiği güncel fiyat kullanılır.
-  const fiyat = id => id === "ucretsiz" ? t("pm.ucretsiz") : `<span data-fiyat="${id}">${t("pm.ay", { f: FIYAT_TR[id] })}</span>`;
-  const dugme = (id, best) => {
-    if (id === "ucretsiz" || k === id) return "";
-    if (playAbone) return "";
-    if (satin) return `<button class="btn ${best ? "primary" : ""} block" data-abone="${id}">${t("pm.aboneOl")}</button>`;
-    return "";
-  };
+  const fiyat = id => id === "ucretsiz" ? t("pm.ucretsiz") : `<span data-fiyat="${id}">${hafta ? t("pm.hafta", { f: FIYAT_TR_HAFTA[id] }) : t("pm.ay", { f: FIYAT_TR[id] })}</span>`;
+  const dugme = (id, best) => (id === "ucretsiz" || k === id || playAbone || !satin) ? "" : `<button class="btn ${best ? "primary" : ""} block" data-abone="${id}">${t("pm.aboneOl")}</button>`;
+  const deneme = id => id === "altin" && !hafta ? `<span class="chip deneme hidden" data-deneme="altin">✦ ${t("pm.deneme")}</span>` : "";
   const tier = (id, best) => `<div class="tier ${best ? "best" : ""}"><div class="row" style="justify-content:space-between"><h3>${katmanAd(id)}</h3>${k === id ? `<span class="chip on">${t("pm.aktif")}</span>` : best ? `<span class="chip on">${t("pm.onerilen")}</span>` : ""}</div>
-    <div class="pr">${fiyat(id)}</div><ul>${t("pm.oz." + id).split("|").map(o => `<li>${o}</li>`).join("")}</ul>${dugme(id, best)}</div>`;
-  const alt = satin
+    <div class="pr">${fiyat(id)}</div>${deneme(id)}<ul>${t((hafta && id !== "ucretsiz" ? "pm.ozH." : "pm.oz.") + id).split("|").map(o => `<li>${o}</li>`).join("")}</ul>${dugme(id, best)}</div>`;
+  const donem = `<div class="donem" role="group">${["aylik", "haftalik"].map(d => `<button class="chip ${PLAN_DONEM === d ? "on" : ""}" data-donem="${d}" aria-pressed="${PLAN_DONEM === d}">${t("pm." + d)}</button>`).join("")}</div>`;
+  const kredi = `<section class="panel stack kredi" id="kredi" style="gap:10px"><h3>${t("pm.krediBaslik")}</h3><p class="small muted">${t("pm.krediAlt")}</p>
+    ${u && krediBakiye() > 0 ? `<b class="small" id="krB">${t("pm.krediBakiye", { n: krediBakiye() })}</b>` : ""}
+    <div class="kpaket">${Object.keys(KREDI_URUN).map(x => `<div class="kp"><b>${t("pm.kredi." + x)}</b><span data-kfiyat="${x}">${FIYAT_KREDI[x]}</span>${satin ? `<button class="btn small block" data-kredi="${x}">${t("pm.krediAl")}</button>` : ""}</div>`).join("")}</div></section>`;
+  const onay = satin ? `<label class="check cayma"><input type="checkbox" id="pmCy"> <span class="small">${t("pm.cayma")}</span></label>` : "";
+  const altk = satin
     ? `<section class="panel stack" style="gap:10px">${playAbone ? `<p class="small">${t("pm.playAbone")}</p><button class="btn block" id="pmYonet">${t("pm.yonet")}</button>` : ""}
         <p class="small muted">${t("pm.kosul", { btn: `<button type="button" class="chip" id="pmKs" style="display:inline;padding:0 6px">${t("hk.kosullar")}</button>` })}</p>
-        ${H.kullanici() ? `<button class="btn ghost small" id="pmGeri">${t("pm.geriYukle")}</button>` : ""}</section>`
+        <p class="small muted hidden" id="pmDn">${t("pm.denemeNot")}</p>
+        ${u ? `<button class="btn ghost small" id="pmGeri">${t("pm.geriYukle")}</button>` : ""}</section>`
     : `<section class="panel"><p class="small">${t(android ? "pm.yakinda" : "pm.webNot")}</p></section>`;
-  $("#view").innerHTML = `<h2>${t("pm.baslik")}</h2>${tier("ucretsiz")}${tier("gumus")}${tier("altin", true)}${tier("elmas")}
-   ${alt}<section class="panel stack">${hediyeKutusu()}</section>
+  $("#view").innerHTML = `<h2>${t("pm.baslik")}</h2>${donem}${tier("ucretsiz")}${tier("gumus")}${tier("altin", true)}${tier("elmas")}
+   ${onay}${altk}${kredi}<section class="panel stack">${hediyeKutusu()}</section>
    <p class="small muted">${t("pm.notTR")}</p>`;
   hediyeOlay(() => viewPremium());
-  if (satin) O.playFiyatlari().then(f => Object.entries(f).forEach(([id, p]) => { const e = $(`[data-fiyat="${id}"]`); if (e) e.textContent = t("pm.ay", { f: p }); }));
+  if (alt === "kredi") setTimeout(() => $("#kredi")?.scrollIntoView({ block: "start" }), 50);
+  $$("[data-donem]").forEach(b => b.onclick = () => { PLAN_DONEM = b.dataset.donem; viewPremium(); });
+  if (satin) O.playFiyatlari().then(f => {
+    Object.entries(f).forEach(([id, p]) => { const e = $(`[data-fiyat="${id}"]`); if (e && p?.[PLAN_DONEM]) e.textContent = t(hafta ? "pm.hafta" : "pm.ay", { f: p[PLAN_DONEM] }); });
+    Object.entries(f.kredi || {}).forEach(([x, p]) => { const e = $(`[data-kfiyat="${x}"]`); if (e) e.textContent = p; });
+    if (f.deneme?.altin && !hafta && k === "ucretsiz") { $(`[data-deneme="altin"]`)?.classList.remove("hidden"); $("#pmDn")?.classList.remove("hidden"); }
+  });
+  if (u && MODE === "sunucu") hakDurumu().then(h => { const e = $("#krB"); if (e) e.textContent = t("pm.krediBakiye", { n: h.kredi || 0 }); });
   $("#pmKs")?.addEventListener("click", () => hukukMetni("kosullar"));
   $("#pmYonet")?.addEventListener("click", () => O.aboneligiYonet());
   $("#pmGeri")?.addEventListener("click", async e => { e.currentTarget.disabled = true; const r = await O.geriYukle(); await hakDurumu(); toast(t(r ? "pm.geriYuklendi" : "pm.geriYok")); viewPremium(); });
+  // Cayma hakkı onayı (MSY md. 15/1-ğ): satın almadan önce zorunlu; tarih ve metin sürümü sunucuya kaydedilir
+  const caymaOnay = () => { const c = $("#pmCy"); if (c?.checked) return { tarih: new Date().toISOString(), surum: CAYMA_SURUM };
+    toast(t("pm.caymaGerek")); c?.scrollIntoView({ block: "center" }); c?.focus(); return null; };
+  const hataGoster = e => { const kod = e?.kod || e?.code || ""; if (/iptal|cancel/i.test(kod + (e?.message || ""))) return;
+    toast(t(`pm.hata.${["giris_gerek", "baska_hesap", "suresi_dolmus", "beklemede"].includes(kod) ? kod : "genel"}`) + (kod && kod !== "beklemede" ? ` (${String(kod).slice(0, 40)})` : "")); };
+  const kilit = on => $$("[data-abone],[data-kredi]").forEach(x => x.disabled = on);
   $$("[data-abone]").forEach(b => b.onclick = async () => {
     if (!H.kullanici()) { toast(t("pm.hesapGerek")); return hesapPenceresi("giris", () => girisSonrasi(true, "premium")); }
-    $$("[data-abone]").forEach(x => x.disabled = true);
-    try { const r = await O.satinAl(b.dataset.abone); await hakDurumu(); chrome(true, "profil"); ses.tamam(); toast(t("pm.basarili", { k: katmanAd(r.katman) })); viewPremium(); }
-    catch (e) { const kod = e?.kod || e?.code || ""; if (!/iptal|cancel/i.test(kod + (e?.message || ""))) toast(t(`pm.hata.${["giris_gerek", "baska_hesap", "suresi_dolmus"].includes(kod) ? kod : "genel"}`) + (kod ? ` (${String(kod).slice(0, 40)})` : "")); $$("[data-abone]").forEach(x => x.disabled = false); }
+    const onayK = caymaOnay(); if (!onayK) return;
+    kilit(true);
+    try { const r = await O.satinAl(b.dataset.abone, PLAN_DONEM, onayK); await hakDurumu(); chrome(true, "profil"); ses.tamam(); toast(t("pm.basarili", { k: katmanAd(r.katman) })); viewPremium(); }
+    catch (e) { hataGoster(e); kilit(false); }
+  });
+  $$("[data-kredi]").forEach(b => b.onclick = async () => {
+    if (!H.kullanici()) { toast(t("pm.krediHesap")); return hesapPenceresi("giris", () => girisSonrasi(true, "premium-kredi")); }
+    const onayK = caymaOnay(); if (!onayK) return;
+    kilit(true);
+    try { const r = await O.krediAl(b.dataset.kredi, onayK); await hakDurumu(); ses.tamam(); toast(t("pm.krediEklendi", { n: r.eklenen || KREDI_URUN[b.dataset.kredi] })); viewPremium("kredi"); }
+    catch (e) { hataGoster(e); kilit(false); }
   });
 }
 
