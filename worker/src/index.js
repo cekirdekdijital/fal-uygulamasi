@@ -82,11 +82,18 @@ const incelemeMi = (env, k) => !!(k && env.INCELEME_KODU && kodNorm(k) === kodNo
    Gizli değer PLAY_SERVICE_ACCOUNT: Google Cloud hizmet hesabının JSON anahtarı (Play Console'da "Finansal verileri görüntüleme" ve
    "Siparişleri ve abonelikleri yönetme" izni verilmiş olmalı). Sunucu bununla Google Play Developer API'ye bağlanır. */
 const PAKET = "com.cekirdekdijital.logos";
+const playVar = env => !!env.PLAY_SERVICE_ACCOUNT || env.GCP_KIMLIK === "1";
 const b64url = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const b64urlStr = s => b64url(new TextEncoder().encode(s));
 let playErisimOnbellek = null;
 async function playErisim(env) {
   if (playErisimOnbellek && playErisimOnbellek.bitis > Date.now() + 60e3) return playErisimOnbellek.token;
+  // Google Cloud Run: anahtar dosyası yerine çalışan hizmet hesabının kimliği (meta veri sunucusu) kullanılır
+  if (!env.PLAY_SERVICE_ACCOUNT && env.GCP_KIMLIK === "1") {
+    const r = await fetch("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/androidpublisher", { headers: { "Metadata-Flavor": "Google" } });
+    const j = await r.json(); if (!j.access_token) throw new Error("Google erişim belgesi alınamadı (meta veri): " + r.status);
+    playErisimOnbellek = { token: j.access_token, bitis: Date.now() + (j.expires_in || 3600) * 1000 }; return j.access_token;
+  }
   if (!env.PLAY_SERVICE_ACCOUNT) throw new Error("PLAY_SERVICE_ACCOUNT tanımlı değil");
   const sa = JSON.parse(env.PLAY_SERVICE_ACCOUNT); const simdi = Math.floor(Date.now() / 1000);
   const govde = `${b64urlStr(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64urlStr(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/androidpublisher", aud: "https://oauth2.googleapis.com/token", iat: simdi, exp: simdi + 3600 }))}`;
@@ -128,7 +135,7 @@ function playKaydi(v) {
 }
 // Süresi dolan Play aboneliği saatte en çok bir kez Google'dan yeniden sorgulanır (yenilenmiş olabilir)
 async function playYenile(env, anahtar, a) {
-  if (!a || a.kaynak !== "play" || !a.token || !env.PLAY_SERVICE_ACCOUNT) return a;
+  if (!a || a.kaynak !== "play" || !a.token || !playVar(env)) return a;
   if (a.kontrol && Date.now() - Date.parse(a.kontrol) < 3600e3) return a;
   try { const k = playKaydi(await playAbonelik(env, a.token)); if (k.hata) return a;
     const yeni = { ...a, katman: k.katman, urun: k.urun, plan: k.plan, bitis: k.bitis, durum: k.durum, kontrol: new Date().toISOString() };
@@ -303,6 +310,25 @@ async function isle(req, env) {
       return json({ adet: liste.length, kampanyaOnayli: liste.filter(x => x && x.kampanya).length, liste }, 200, cors);
     }
 
+    // Yönetici: bekleme listesinden kayıt silme (KVKK md. 7). Örnek: /api/yonetim/bekleme/sil?anahtar=...&ulke=TR&eposta=ad@ornek.com
+    if (url.pathname === "/api/yonetim/bekleme/sil" && (req.method === "POST" || req.method === "GET")) {
+      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      const u = (url.searchParams.get("ulke") || "TR").toUpperCase().replace(/[^A-Z]/g, "");
+      const eposta = String(url.searchParams.get("eposta") || "").trim().toLowerCase();
+      const k = eposta ? `b:${u}:${await sha(eposta)}` : String(url.searchParams.get("kayit") || "");
+      if (!k.startsWith(`b:${u}:`)) return json({ kod: "istek" }, 400, cors);
+      const vardi = !!(await env.HAK.get(k)); if (vardi) await env.HAK.delete(k);
+      return json({ tamam: true, silindi: vardi }, 200, cors);
+    }
+
+    // Yönetici: tüm kayıtların dökümü (sunucu taşıma ve yedek için). Örnek: /api/yonetim/disari?anahtar=...&cursor=...
+    if (url.pathname === "/api/yonetim/disari" && req.method === "GET") {
+      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      const l = await env.HAK.list({ limit: 200, cursor: url.searchParams.get("cursor") || undefined });
+      const kayitlar = []; for (const k of l.keys) { const v = await env.HAK.get(k.name); if (v !== null) kayitlar.push({ k: k.name, v, son: k.expiration || null }); }
+      return json({ kayitlar, cursor: l.list_complete ? null : l.cursor, bitti: !!l.list_complete }, 200, cors);
+    }
+
     // Yönetici: kampanya e-postası izni veren kullanıcılar (İYS kaydı ve gönderim için)
     if (url.pathname === "/api/yonetim/pazarlama" && req.method === "GET") {
       if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
@@ -353,7 +379,7 @@ async function isle(req, env) {
       const kim = await kimlikDogrula(req, env); if (!kim) return json({ kod: "giris_gerek" }, 401, cors);
       let b; try { b = await req.json(); } catch { return json({ kod: "istek" }, 400, cors); }
       const token = String(b.token || "").slice(0, 600); if (!token) return json({ kod: "istek" }, 400, cors);
-      if (!env.PLAY_SERVICE_ACCOUNT) return json({ kod: "ayar_yok" }, 503, cors);
+      if (!playVar(env)) return json({ kod: "ayar_yok" }, 503, cors);
       let v; try { v = await playAbonelik(env, token); } catch (e) { return json({ kod: "play_hata", mesaj: String(e.message || e).slice(0, 120) }, 502, cors); }
       const k = playKaydi(v); if (k.hata) return json({ kod: k.hata }, 400, cors);
       const hesapId = v.externalAccountIdentifiers?.obfuscatedExternalAccountId;
@@ -375,7 +401,7 @@ async function isle(req, env) {
       let b; try { b = await req.json(); } catch { return json({ kod: "istek" }, 400, cors); }
       const token = String(b.token || "").slice(0, 600), urun = String(b.urun || "");
       if (!token || !KREDI_URUN[urun]) return json({ kod: "istek" }, 400, cors);
-      if (!env.PLAY_SERVICE_ACCOUNT) return json({ kod: "ayar_yok" }, 503, cors);
+      if (!playVar(env)) return json({ kod: "ayar_yok" }, 503, cors);
       let v; try { v = await playUrun(env, urun, token); } catch (e) { return json({ kod: "play_hata", mesaj: String(e.message || e).slice(0, 120) }, 502, cors); }
       if (v.purchaseState !== 0) return json({ kod: v.purchaseState === 2 ? "beklemede" : "iptal" }, 400, cors);
       if (v.obfuscatedExternalAccountId && v.obfuscatedExternalAccountId !== await hesapKarmasi(kim.uid)) return json({ kod: "baska_hesap" }, 403, cors);
