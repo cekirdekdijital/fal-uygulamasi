@@ -251,8 +251,39 @@ function profilTemizle(p) {
    Ülke bilgisi Cloudflare'in IP'den belirlediği ülke kodudur. */
 const ulkeBul = req => String(req.cf?.country || req.headers.get("cf-ipcountry") || "XX").toUpperCase();
 const izinliMi = (env, u) => (env.IZINLI_ULKELER || "TR").split(",").map(x => x.trim().toUpperCase()).filter(Boolean).some(x => x === "*" || x === u);
-const yonetici = (env, url) => !!env.ADMIN_ANAHTARI && url.searchParams.get("anahtar") === env.ADMIN_ANAHTARI;
+// Yönetici anahtarı yalnızca "x-logos-yonetici" başlığıyla kabul edilir (adres satırındaki değerler sunucu kayıtlarına düşer)
+const yonetici = (env, req) => { const a = env.ADMIN_ANAHTARI || "", b = req.headers.get("x-logos-yonetici") || "";
+  if (!a || a.length !== b.length) return false; let f = 0; for (let i = 0; i < a.length; i++) f |= a.charCodeAt(i) ^ b.charCodeAt(i); return f === 0; };
 async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 24); }
+/* ---------- Anonim kullanım istatistiği ----------
+   Cihaz kimliği tek yönlü özetlenir; hesap, e-posta veya IP ile eşleştirilmez. Yalnızca sayım içindir.
+   ist:c:<p>:<özet> = { ilk, son } (400 gün) · ist:g:<gün>:<p>:<y|e>:<özet> = "1" (60 gün; y: o gün ilk kez görülen cihaz)
+   p: a = Android uygulaması, w = tarayıcı (app.logosmyths.com), d = diğer */
+const platformBul = req => { const o = req.headers.get("origin") || ""; return o === "https://localhost" || o.startsWith("capacitor://") ? "a" : /^https:\/\/(app\.logosmyths\.com|cekirdekdijital\.github\.io)$/.test(o) ? "w" : "d"; };
+async function istKaydet(env, req, cihaz) {
+  try {
+    const p = platformBul(req), h = await sha("ist|" + cihaz), gun = zaman().gun, k = `ist:c:${p}:${h}`;
+    const c = await env.HAK.get(k, "json"); if (c && c.son === gun) return;
+    await env.HAK.put(k, JSON.stringify({ ilk: c?.ilk || gun, son: gun }), { expirationTtl: 60 * 60 * 24 * 400 });
+    await env.HAK.put(`ist:g:${gun}:${p}:${c ? "e" : "y"}:${h}`, "1", { expirationTtl: 60 * 60 * 24 * 60 });
+  } catch (e) { console.log("ist", e?.message || e); }
+}
+async function anahtarSay(env, prefix, fn) { let cursor; do { const l = await env.HAK.list({ prefix, cursor }); for (const k of l.keys) fn(k.name); cursor = l.list_complete ? null : l.cursor; } while (cursor); }
+async function istatistik(env, gunSay) {
+  const PL = { a: "android", w: "tarayici", d: "diger" };
+  const toplam = { android: 0, tarayici: 0, diger: 0 };
+  await anahtarSay(env, "ist:c:", n => { const p = PL[n.split(":")[2]] || "diger"; toplam[p]++; });
+  const bugun = zaman().gun, sinir = new Date(Date.parse(bugun) - (gunSay - 1) * 864e5).toISOString().slice(0, 10);
+  const yedi = new Date(Date.parse(bugun) - 6 * 864e5).toISOString().slice(0, 10), otuz = new Date(Date.parse(bugun) - 29 * 864e5).toISOString().slice(0, 10);
+  const gunluk = {}, h7 = new Set(), h30 = new Set();
+  await anahtarSay(env, "ist:g:", n => { const [, , g, p, y, h] = n.split(":"); if (g < sinir && g < otuz) return;
+    if (g >= yedi) h7.add(p + h); if (g >= otuz) h30.add(p + h); if (g < sinir) return;
+    const d = gunluk[g] || (gunluk[g] = { aktif: 0, yeni: 0, android: 0, tarayici: 0, diger: 0 }); d.aktif++; if (y === "y") d.yeni++; d[PL[p] || "diger"]++; });
+  let okuyanCihaz = 0, okuyanHesap = 0; await anahtarSay(env, "h:", n => { if (n.startsWith("h:u:")) okuyanHesap++; else if (n !== "h:tam") okuyanCihaz++; });
+  return { tarih: bugun, tekilCihaz: { toplam: toplam.android + toplam.tarayici + toplam.diger, ...toplam }, aktif: { bugun: gunluk[bugun]?.aktif || 0, son7gun: h7.size, son30gun: h30.size },
+    okumaYapan: { cihaz: okuyanCihaz, hesap: okuyanHesap, not: "Sayım başlangıcından önceki dönemi de kapsar (okuma sayacı olan cihaz/hesap)." },
+    gunluk: Object.keys(gunluk).sort().reverse().map(g => ({ gun: g, ...gunluk[g] })) };
+}
 // IP başına günlük basit sınır (bekleme listesi ve bildirim için)
 async function ipSinir(env, req, tur, en) {
   const k = `s:${tur}:${req.headers.get("cf-connecting-ip") || "?"}:${zaman().gun}`; const n = +(await env.HAK.get(k)) || 0;
@@ -286,10 +317,10 @@ async function isle(req, env) {
       return json({ tamam: true }, 200, cors);
     }
 
-    // Yönetici: hediye kodu üret. Örnek: /api/yonetim/hediye?anahtar=...&katman=elmas&gun=30&adet=1&say=1
+    // Yönetici: hediye kodu üret. Örnek: /api/yonetim/hediye?katman=elmas&gun=30&adet=1&say=1
     //   katman: gumus | altin | elmas · gun: planın süresi (gün) · adet: bir kodu kaç kişi kullanabilir · say: kaç farklı kod
     if (url.pathname === "/api/yonetim/hediye" && req.method === "GET") {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const katman = katmanId(url.searchParams.get("katman") || "elmas");
       if (katman === "ucretsiz") return json({ kod: "istek", mesaj: "katman gumus, altin veya elmas olmalı" }, 400, cors);
       const gun = Math.min(366, Math.max(1, +url.searchParams.get("gun") || 30));
@@ -302,17 +333,17 @@ async function isle(req, env) {
       return json({ kodlar, katman, gun, adet, gecerlilik: "Kullanılmayan kod 1 yıl sonra silinir." }, 200, cors);
     }
 
-    // Yönetici: bekleme listesi dökümü (lansman e-postası için). Örnek: /api/yonetim/bekleme?anahtar=...&ulke=TR
+    // Yönetici: bekleme listesi dökümü (lansman e-postası için). Örnek: /api/yonetim/bekleme?ulke=TR
     if (url.pathname === "/api/yonetim/bekleme" && req.method === "GET") {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const u = (url.searchParams.get("ulke") || "").toUpperCase().replace(/[^A-Z]/g, "");
       const liste = []; let cursor; do { const l = await env.HAK.list({ prefix: u ? `b:${u}:` : "b:", cursor }); for (const k of l.keys) liste.push(await env.HAK.get(k.name, "json")); cursor = l.list_complete ? null : l.cursor; } while (cursor);
       return json({ adet: liste.length, kampanyaOnayli: liste.filter(x => x && x.kampanya).length, liste }, 200, cors);
     }
 
-    // Yönetici: bekleme listesinden kayıt silme (KVKK md. 7). Örnek: /api/yonetim/bekleme/sil?anahtar=...&ulke=TR&eposta=ad@ornek.com
+    // Yönetici: bekleme listesinden kayıt silme (KVKK md. 7). Örnek: /api/yonetim/bekleme/sil?ulke=TR&eposta=ad@ornek.com
     if (url.pathname === "/api/yonetim/bekleme/sil" && (req.method === "POST" || req.method === "GET")) {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const u = (url.searchParams.get("ulke") || "TR").toUpperCase().replace(/[^A-Z]/g, "");
       const eposta = String(url.searchParams.get("eposta") || "").trim().toLowerCase();
       const k = eposta ? `b:${u}:${await sha(eposta)}` : String(url.searchParams.get("kayit") || "");
@@ -321,24 +352,30 @@ async function isle(req, env) {
       return json({ tamam: true, silindi: vardi }, 200, cors);
     }
 
-    // Yönetici: tüm kayıtların dökümü (sunucu taşıma ve yedek için). Örnek: /api/yonetim/disari?anahtar=...&cursor=...
+    // Yönetici: tüm kayıtların dökümü (sunucu taşıma ve yedek için). Örnek: /api/yonetim/disari?cursor=...
     if (url.pathname === "/api/yonetim/disari" && req.method === "GET") {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const l = await env.HAK.list({ limit: 200, cursor: url.searchParams.get("cursor") || undefined });
       const kayitlar = []; for (const k of l.keys) { const v = await env.HAK.get(k.name); if (v !== null) kayitlar.push({ k: k.name, v, son: k.expiration || null }); }
       return json({ kayitlar, cursor: l.list_complete ? null : l.cursor, bitti: !!l.list_complete }, 200, cors);
     }
 
+    // Yönetici: anonim kullanım istatistiği. Örnek: curl -H "x-logos-yonetici: ..." /api/yonetim/istatistik?gun=14
+    if (url.pathname === "/api/yonetim/istatistik" && req.method === "GET") {
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
+      return json(await istatistik(env, Math.min(60, Math.max(1, +url.searchParams.get("gun") || 14))), 200, cors);
+    }
+
     // Yönetici: kampanya e-postası izni veren kullanıcılar (İYS kaydı ve gönderim için)
     if (url.pathname === "/api/yonetim/pazarlama" && req.method === "GET") {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const liste = []; let cursor; do { const l = await env.HAK.list({ prefix: "pz:", cursor }); for (const k of l.keys) liste.push(await env.HAK.get(k.name, "json")); cursor = l.list_complete ? null : l.cursor; } while (cursor);
       return json({ adet: liste.length, liste }, 200, cors);
     }
 
     // Yönetici: bekleme listesi özeti ve içerik bildirimleri (ADMIN_ANAHTARI gizli değeriyle)
     if (url.pathname === "/api/yonetim" && req.method === "GET") {
-      if (!yonetici(env, url)) return json({ kod: "izin_yok" }, 403, cors);
+      if (!yonetici(env, req)) return json({ kod: "izin_yok" }, 403, cors);
       const say = {}; let cursor; do { const l = await env.HAK.list({ prefix: "b:", cursor }); for (const k of l.keys) { const u = k.name.split(":")[1]; say[u] = (say[u] || 0) + 1; } cursor = l.list_complete ? null : l.cursor; } while (cursor);
       const r = await env.HAK.list({ prefix: "r:", limit: 50 });
       const bildirimler = await Promise.all(r.keys.map(async k => ({ id: k.name, ...(await env.HAK.get(k.name, "json")) })));
@@ -466,6 +503,7 @@ async function isle(req, env) {
     if (url.pathname === "/api/hak" && req.method === "GET") {
       const cihaz = (url.searchParams.get("cihaz") || "").slice(0, 64);
       if (!cihaz) return json({ kod: "istek", mesaj: "Cihaz kimliği eksik." }, 400, cors);
+      await istKaydet(env, req, cihaz);
       const kim = await kimlikDogrula(req, env);
       const pl = await katmanBul(env, url.searchParams.get("kod"), kim, cihaz);
       const rsH = url.searchParams.get("reklamsiz") === "1" && pl.katman === "ucretsiz" && !pl.sinirsiz; // reklam izni yok: haftada 7
