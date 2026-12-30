@@ -66,5 +66,9 @@ export const CONFIG = {
   ADMOB: { uygulamaId: "ca-app-pub-6704221376566982~2598583371", odulluId: "ca-app-pub-6704221376566982/7507742234", test: false },
 
   // Sürüm. Dosyaları güncellediğinizde bu sayıyı artırın; telefonlar yeni sürümü indirir.
-  VERSION: "0.9.10",
+  // true: tarayıcıdan (app.logosmyths.com) kullanım kapanır, "Uygulamayı indir" ekranı görünür. Asıl anahtar sunucudadır
+  // (bash ~/islem.sh web-kapat); bu satır yalnızca yedek olarak durur. Android ve iOS uygulamalarını etkilemez.
+  WEB_KAPALI: false,
+
+  VERSION: "0.9.11",
 };

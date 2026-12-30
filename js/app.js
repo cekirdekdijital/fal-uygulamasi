@@ -9,6 +9,7 @@ import { gok, harita, tohum, BURC_GLIF, istGun, gunKartiSira } from "../shared/h
 import * as H from "./hesap.js";
 import * as O from "./odeme.js";
 import * as R from "./reklam.js";
+import * as BL from "./bildirim.js";
 import { ses, titres, gokyuzu, kivilcim, kivilcimEl, efektAyar, setEfekt, azHareket, sis, ortam } from "./fx.js";
 import { TEMA, baskinSet, koruyucuHTML, koruyucuOnYukle, korAd, korSoz } from "./koruyucu.js";
 import { t, tv, aktifDil, yerelKod, dilYukle, dilKaydet, desteBirlestir, kartCevirisi, metinler } from "./i18n.js";
@@ -78,7 +79,7 @@ $("#dlg").addEventListener("click", e => { if (e.target === $("#dlg")) $("#dlg")
 document.addEventListener("click", e => { if (e.target.closest("button,a,.lcard")) ses.dokun(); }, true);
 
 /* ---------- Yönlendirme ---------- */
-const ROUTES = { hosgeldin: viewHosgeldin, ana: viewAna, kartlar: viewKartlar, gecmis: viewGecmis, profil: viewProfil, premium: viewPremium, sonuc: viewSonuc, rehber: viewRehber, bolge: viewBolge };
+const ROUTES = { hosgeldin: viewHosgeldin, ana: viewAna, kartlar: viewKartlar, gecmis: viewGecmis, profil: viewProfil, premium: viewPremium, sonuc: viewSonuc, rehber: viewRehber, bolge: viewBolge, indir: viewIndir };
 let BEKLE = null, ILK = true;
 function go(h) { if (location.hash === "#" + h) route(); else location.hash = h; }
 function route() {
@@ -88,7 +89,8 @@ function route() {
   document.querySelector(".reading")?.remove(); document.body.style.overflow = "";
   clearInterval(BEKLE);
   const p = store.profil();
-  if (!BOLGE.izinli && r !== "bolge") return go("bolge");
+  if (webKapaliMi() && r !== "indir") return go("indir");
+  if (!BOLGE.izinli && r !== "bolge" && r !== "indir") return go("bolge");
   if (BOLGE.izinli && !p?.onay && r !== "hosgeldin") return go("hosgeldin");
   if (BOLGE.izinli && p?.onay && p.onay.surum !== ONAY_SURUM && r !== "hosgeldin") return go("hosgeldin-onay");
   if (r !== "sonuc") ortam.durdur();
@@ -341,6 +343,19 @@ async function dilUygula(d) {
   D = desteBirlestir(DT); CARD = {}; SET = {}; D.cards.forEach(c => CARD[c.kod] = c); D.sets.forEach(s => SET[s.id] = s);
   document.title = CONFIG.APP_NAME;
   D.cards.forEach(c => { const i = new Image(); i.src = img(c.kod); });
+  bildirimKur();
+}
+// Yerel hatırlatmalar (günün kartı, Yeni Ay / Dolunay) etkin dilde yeniden kurulur
+function bildirimKur() { if (BL.destek() && D) BL.planla({ kart: i => ({ ad: D.cards[i].ad, anahtar: D.cards[i].dAnahtar || "" }), metin: t }); }
+// İlk tamamlanan okumadan sonra ana sayfada bir kez: "Günün kartını her gün hatırlatalım mı?"
+async function hatirlatmaSor() {
+  if (!(await BL.sorulmali()) || $("#dlg").open || location.hash.replace("#", "") && !location.hash.startsWith("#ana")) return;
+  if (!store.gecmis().some(r => r.durum === "tamam" && !r.demo)) return;
+  BL.soruldu();
+  openDialog(`<h2>${t("hb.soruBaslik")}</h2>`, `<div class="stack" style="gap:12px"><p>${t("hb.soru")}</p><p class="small muted">${t("hb.soruNot")}</p>
+    <div class="row"><button class="btn primary" id="hbE">${t("hb.evet")}</button><button class="btn ghost" id="hbH">${t("hb.hayir")}</button></div></div>`);
+  $("#hbE").onclick = async () => { const ok = await BL.ayarla({ acik: true }, bildirimKur); $("#dlg").close(); toast(t(ok ? "hb.acildi" : "hb.izinYok")); };
+  $("#hbH").onclick = () => { $("#dlg").close(); toast(t("hb.sonra")); };
 }
 
 /* ---------- Ana sayfa ---------- */
@@ -435,6 +450,7 @@ async function viewAna() {
     else if (!reklamli && !EK_ACIK) ok = await reklamOncesi(h.katman);
     EK_ACIK = false; ctaGuncelle(); if (ok) okumaBaslat();
   };
+  setTimeout(hatirlatmaSor, 1200);
 }
 function histItem(r) {
   const d = new Date(r.tarih); const ks = r.koruyucu || baskinSet(r.picks.map(p => CARD[p.kod])).set;
@@ -552,6 +568,7 @@ async function acilis(picks) {
   }).catch(e => {
     LIVE.bitti = true; ortam.durdur(); sis.surekli(0); store.updateGecmis(id, { durum: "hata", hata: e instanceof OkumaHatasi ? e.message : t("hata.genel"), hataKod: e.kod });
     if (e.kod === "kriz") krizPenceresi();
+    if (e.kod === "web_kapali") { BOLGE.webKapali = true; return go("indir"); }
     if (location.hash === "#sonuc-" + id) viewSonuc(id, true);
   });
 
@@ -860,7 +877,7 @@ function hesapOlaylari() {
     $("#hsSilE").onclick = async () => {
       $("#hsSilE").disabled = true;
       try { await H.yenidenDogrula($("#hsSilP")?.value); await hesapVerisiSil(); await H.hesabiSil(); await H.cikisYap().catch(() => {});
-        store.hepsiniSil(); toast(t("hs.silindi")); go("hosgeldin"); }
+        BL.iptal(); store.hepsiniSil(); toast(t("hs.silindi")); go("hosgeldin"); }
       catch (e) { hata(e); $("#hsSilE").disabled = false; }
     };
     $("#hsSilH").onclick = () => $("#hsSilOnay").innerHTML = "";
@@ -926,7 +943,7 @@ function viewProfil(alt) {
   chrome(true, "profil");
   if (alt === "duzenle") return viewProfilForm();
   const p = store.profil(); const k = store.katman(); const ef = efektAyar();
-  const kor = kullaniciKoruyucu(p), st = profilIstatistik(), pz = !!p.pazarlama?.onay, rk = !!p.reklam?.onay, u = H.kullanici();
+  const kor = kullaniciKoruyucu(p), st = profilIstatistik(), pz = !!p.pazarlama?.onay, rk = !!p.reklam?.onay, u = H.kullanici(), ba = BL.ayar();
   const gelistirici = !DEV() ? "" : `<section class="panel stack"><div class="lab">${t("mod." + MODE)}</div>
     ${MODE === "sunucu" ? `<label class="f">${t("pr.testKod")}<input id="kod" value="${esc(store.kod())}" placeholder="${t("pr.testKodYer")}"></label><button class="btn" id="kodK">${t("pr.kodUygula")}</button>`
       : `<label class="f">${t("pr.testKatman", { mod: t("mod." + MODE) })}<select id="tk">${Object.keys(KATMANLAR).map(id => `<option value="${id}" ${id === k ? "selected" : ""}>${katmanAd(id)}</option>`).join("")}</select></label>`}
@@ -949,6 +966,11 @@ function viewProfil(alt) {
    ${u || !H.hesapAcik() || MODE !== "sunucu" ? "" : `<section class="panel row hesapcagri"><div class="stack" style="gap:2px"><b>${t("pr.hesapBaslik")}</b><span class="small muted">${t(magazaMetni("pr.hesapAlt"))}</span></div><div class="row" style="gap:8px;flex-wrap:nowrap">${H.appleVar?.() ? `<button type="button" class="btn apple" id="hsA2" aria-label="${t("gr.apple")}">${APPLE_SVG}</button>` : ""}<button class="btn google" id="hsG2" aria-label="${t("gr.google")}">${GOOGLE_SVG}</button></div></section>`}
    <section class="panel ayarlar">
      ${hesapSatiri()}
+     ${BL.destek() ? `<details class="ayar"><summary><span>${t("hb.ayar")}</span><span class="muted small">${t(ba.acik ? "pr.acik" : "pr.kapali")}</span></summary><div class="stack ayar-ic">
+       <label class="check"><input type="checkbox" id="hbA" ${ba.acik ? "checked" : ""}> <span>${t("hb.ayarGun")}</span></label>
+       <label class="stack small" style="gap:4px"><span>${t("hb.saat")}</span><select id="hbS">${BL.saatler().map(s => `<option value="${s}" ${s === ba.saat ? "selected" : ""}>${String(s).padStart(2, "0")}:00</option>`).join("")}</select></label>
+       <label class="check"><input type="checkbox" id="hbG" ${ba.gok ? "checked" : ""}> <span>${t("hb.ayarGok")}</span></label>
+       <p class="small muted">${t("hb.ayarNot")}</p></div></details>` : ""}
      <details class="ayar"><summary><span>${t(magazaMetni("pr.planHediye"))}</span><span class="muted small">${katmanAd(k)}</span></summary><div class="stack ayar-ic">
        ${k !== "ucretsiz" && store.bitis() ? `<span class="small muted">${t("hd.bitis", { t: tarihYaz(store.bitis()) })}</span>` : ""}
        ${u && krediBakiye() > 0 ? `<span class="small">${t("pr.kredi", { n: krediBakiye() })}</span>` : ""}
@@ -965,6 +987,7 @@ function viewProfil(alt) {
        <label class="check"><input type="checkbox" id="efS" ${ef.ses ? "checked" : ""}> ${t("pr.ses")}</label>
        <label class="check"><input type="checkbox" id="efT" ${ef.titresim ? "checked" : ""}> ${t("pr.titresim")}</label></div></details>
      <a class="ayar link" href="#rehber"><span>${t("pr.rehber")}</span><span class="muted">›</span></a>
+     ${O.magaza() ? `<a class="ayar link" target="_blank" rel="noopener" href="${O.magaza() === "appstore" ? "https://apps.apple.com/app/id6854014242?action=write-review" : "https://play.google.com/store/apps/details?id=com.cekirdekdijital.logos"}"><span>${t("pr.degerlendir")}</span><span class="muted">›</span></a>` : ""}
      <details class="ayar"><summary><span>${t("pr.hukukSil")}</span></summary><div class="stack ayar-ic">
        ${["aydinlatma", "gizlilik", "kosullar", "riza"].map(x => `<button class="btn ghost" data-hk="${x}">${t("hk." + x)}</button>`).join("")}
        <button class="btn ghost" id="sil">${t("pr.sil")}</button><div id="silOnay"></div></div></details>
@@ -983,6 +1006,11 @@ function viewProfil(alt) {
   $("#pzK")?.addEventListener("change", e => { const n = { ...store.profil(), pazarlama: { onay: e.target.checked, tarih: e.target.checked ? new Date().toISOString() : "", surum: PAZ_SURUM } };
     store.setProfil(n); profilGonder(n); toast(t(e.target.checked ? "pr.pzAcildi" : "pr.pzKapandi"));
     e.target.closest("details").querySelector("summary .small").textContent = t(e.target.checked ? "pr.acik" : "pr.kapali"); });
+  const hbOzet = () => { const x = $("#hbA")?.closest("details")?.querySelector("summary .small"); if (x) x.textContent = t(BL.ayar().acik ? "pr.acik" : "pr.kapali"); };
+  $("#hbA")?.addEventListener("change", async e => { const ok = await BL.ayarla({ acik: e.target.checked }, bildirimKur);
+    if (e.target.checked && !ok) { e.target.checked = false; toast(t("hb.izinYok")); } else toast(t(e.target.checked ? "hb.acildi" : "hb.kapandi")); hbOzet(); });
+  $("#hbS")?.addEventListener("change", e => BL.ayarla({ saat: +e.target.value }, bildirimKur));
+  $("#hbG")?.addEventListener("change", e => BL.ayarla({ gok: e.target.checked }, bildirimKur));
   $("#rkK")?.addEventListener("change", e => { const n = { ...store.profil(), reklam: { onay: e.target.checked, tarih: e.target.checked ? new Date().toISOString() : "", surum: RK_SURUM } };
     store.setProfil(n); if (H.kullanici()) profilGonder(n); toast(t(e.target.checked ? "pr.rkAcildi" : "pr.rkKapandi"));
     e.target.closest("details").querySelector("summary .small").textContent = t(e.target.checked ? "pr.acik" : "pr.kapali"); });
@@ -994,7 +1022,7 @@ function viewProfil(alt) {
   $("#tOk")?.addEventListener("change", e => { try { localStorage.setItem("logos.testOkuma", e.target.value); } catch {} });
   $("#kodK")?.addEventListener("click", async () => { store.setKod($("#kod").value.trim()); const h = await hakDurumu(); chrome(true, "profil"); toast(t("pr.katman", { k: katmanAd(h.katman) })); });
   $("#sil").onclick = () => { $("#silOnay").innerHTML = `<p class="small">${t(H.kullanici() ? "pr.silUyariHesap" : "pr.silUyari")}</p><div class="row"><button class="btn primary" id="silE">${t("pr.silEvet")}</button><button class="btn ghost" id="silH">${t("genel.vazgec")}</button></div>`;
-    $("#silE").onclick = async () => { await H.cikisYap().catch(() => {}); store.hepsiniSil(); go("hosgeldin"); }; $("#silH").onclick = () => $("#silOnay").innerHTML = ""; };
+    $("#silE").onclick = async () => { await H.cikisYap().catch(() => {}); BL.iptal(); store.hepsiniSil(); go("hosgeldin"); }; $("#silH").onclick = () => $("#silOnay").innerHTML = ""; };
 }
 
 /* ---------- Rehber ---------- */
@@ -1115,6 +1143,22 @@ function bildirPenceresi(r) {
   };
 }
 
+/* ---------- Tarayıcı kullanımı kapalı: yalnızca App Store ve Google Play ---------- */
+// Sunucudaki WEB_KAPALI anahtarıyla (bash ~/islem.sh web-kapat) ya da app.config.js WEB_KAPALI ile açılır. Uygulamaların içinde hiç görünmez.
+const MAGAZA_URL = { ios: "https://apps.apple.com/tr/app/id6854014242", android: "https://play.google.com/store/apps/details?id=com.cekirdekdijital.logos" };
+const webKapaliMi = () => !window.Capacitor?.isNativePlatform?.() && (!!BOLGE?.webKapali || !!CONFIG.WEB_KAPALI);
+function viewIndir() {
+  chrome(false);
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod|Macintosh/.test(ua) && !/Android/.test(ua), and = /Android/.test(ua);
+  const dugme = (k, ad) => `<a class="btn ${k === (ios ? "ios" : and ? "android" : "") ? "primary" : ""} block" href="${MAGAZA_URL[k]}" target="_blank" rel="noopener">${ad}</a>`;
+  $("#view").innerHTML = `<section class="intro bolge">${SIGIL("big")}
+    <h1 class="glow">${esc(CONFIG.APP_NAME)}</h1>
+    <h2>${t("wk.baslik")}</h2><p class="muted" style="max-width:36ch">${t("wk.metin")}</p>
+    <div class="stack" style="gap:10px;width:100%;max-width:340px">${ios || !and ? dugme("ios", t("wk.appstore")) + dugme("android", t("wk.play")) : dugme("android", t("wk.play")) + dugme("ios", t("wk.appstore"))}</div>
+    <p class="small muted" style="max-width:36ch">${t(store.gecmis().length || H.kullanici() ? "wk.hesapli" : "wk.not")}</p>
+    <a class="small" href="https://logosmyths.com" style="color:var(--blue)">logosmyths.com</a></section>`;
+}
+
 /* ---------- Başlat ---------- */
 async function init() {
   document.title = CONFIG.APP_NAME;
@@ -1129,6 +1173,8 @@ async function init() {
   await Promise.race([H.hesapHazir(), sleep(4000)]);
   H.hesapDinle(() => { if (/^#(profil|premium)/.test(location.hash) && !$("#dlg").open) route(); });
   route();
+  BL.dinle(h => { if (h === "gun") { go("ana"); setTimeout(() => gunPenceresi(gununKarti()), 500); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") bildirimKur(); });
   if ("serviceWorker" in navigator && location.protocol === "https:" && !window.claude && !window.Capacitor?.isNativePlatform?.()) { // Android uygulamasında dosyalar pakette, önbellek gerekmez
     // Yeni sürüm yüklendiğinde uygulama kendini bir kez yeniler (okuma sürüyorsa beklemez, bir sonraki açılışa kalır).
     // Veriler (profil, geçmiş, kodlar, geliştirici görünümü) cihazda kalır; güncelleme bunları silmez.
