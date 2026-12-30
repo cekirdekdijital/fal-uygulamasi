@@ -32,6 +32,15 @@ export const PLAY_PLANLAR = ["aylik", "haftalik"];
 export const DENEME_TEKLIF = "deneme-3gun";
 export const playUrunu = katman => Object.keys(PLAY_URUN).find(u => PLAY_URUN[u] === katman);
 
+// App Store (iOS) abonelikleri: App Store'da temel plan yok, her süre ayrı bir ürün. Kimlik: logos_<katman>_<plan>.
+// Hepsi App Store Connect'te tek abonelik grubunda ("Logos") olmalı; Altın aylıkta ilk aboneliğe 3 günlük ücretsiz deneme (giriş teklifi) vardır.
+export const IOS_ABONELIK = {
+  logos_gumus_aylik: { katman: "gumus", plan: "aylik" }, logos_gumus_haftalik: { katman: "gumus", plan: "haftalik" },
+  logos_altin_aylik: { katman: "altin", plan: "aylik" }, logos_altin_haftalik: { katman: "altin", plan: "haftalik" },
+  logos_elmas_aylik: { katman: "elmas", plan: "aylik" }, logos_elmas_haftalik: { katman: "elmas", plan: "haftalik" },
+};
+export const iosUrunu = (katman, plan = "aylik") => Object.keys(IOS_ABONELIK).find(u => IOS_ABONELIK[u].katman === katman && IOS_ABONELIK[u].plan === plan);
+
 // Okuma kredileri (tek seferlik, tüketilebilir ürünler). 1 kredi = 1 Tam Okuma, Derin Okuma 2 kredi.
 // Plan hakları bitince kullanılır; hesaba bağlıdır, süresi dolmaz.
 export const KREDI_URUN = { logos_kredi_3: 3, logos_kredi_10: 10, logos_kredi_25: 25 };

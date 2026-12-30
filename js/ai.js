@@ -80,13 +80,13 @@ function yerelHakKullan(derin) {
 // Reklam açık rızası (kurulumda ve Profil'de, isteğe bağlı). Yoksa reklam hiç gösterilmez, AdMob başlatılmaz.
 export const reklamIzni = () => !!store.profil()?.reklam?.onay;
 // Android'de reklam gösterilebildiği hâlde izin verilmediyse sunucuya bildirilir (reklamsız mod: günde 1, haftada 7 kısa okuma)
-const reklamsizMi = () => !!window.Capacitor?.isNativePlatform?.() && !!CONFIG.ADMOB?.odulluId && !reklamIzni();
+const reklamsizMi = () => !!window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() !== "ios" && !!CONFIG.ADMOB?.odulluId && !reklamIzni();
 export async function hakDurumu() {
   const mod = await calismaModu();
   if (mod === "sunucu") {
     try {
       const r = await fetch(`${CONFIG.API_URL}/api/hak?cihaz=${encodeURIComponent(store.cihaz())}&kod=${encodeURIComponent(store.kod())}${reklamsizMi() ? "&reklamsiz=1" : ""}`, { headers: await baslik() });
-      if (r.ok) { const j = await r.json(); store.setKatman(j.katman); store.setBitis(j.bitis); try { localStorage.setItem("logos.play", j.play ? "1" : ""); localStorage.setItem("logos.kredi", String(j.kredi || 0)); } catch {} return j; }
+      if (r.ok) { const j = await r.json(); store.setKatman(j.katman); store.setBitis(j.bitis); try { localStorage.setItem("logos.play", j.play ? "1" : ""); localStorage.setItem("logos.magaza", j.magaza || ""); localStorage.setItem("logos.kredi", String(j.kredi || 0)); } catch {} return j; }
       if (r.status === 451) return { ...yerelHak("ucretsiz"), gunKalan: 0, katman: store.katman(), bolge: true };
     } catch {}
     return { ...yerelHak(store.katman()), katman: store.katman(), cevrimdisi: true };

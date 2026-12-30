@@ -183,7 +183,7 @@ function viewHosgeldin(adim) {
       <div class="setline">${D.sets.map(s => `<span style="--c:${TEMA[s.id].renk}">${s.diger}</span>`).join("")}</div>
       ${hesap ? `<p class="small muted" style="max-width:34ch">${t("gr.aciklama")}</p>
       <div class="stack giris-dugmeler">
-        <button class="btn google block" id="gG">${GOOGLE_SVG}${t("gr.google")}</button>
+        ${APPLE_BTN("gA")}<button class="btn google block" id="gG">${GOOGLE_SVG}${t("gr.google")}</button>
         <button class="btn block" id="gE">✉︎ ${t("gr.eposta")}</button>
         <div class="ya">${t("gr.yada")}</div>
         <button class="btn ghost block" id="gH">${t("gr.hesapsiz")}</button>
@@ -193,9 +193,16 @@ function viewHosgeldin(adim) {
   $("#hDil").onclick = dilSecici;
   $("#gH").onclick = () => { ses.acilis(); KUR = null; go("hosgeldin-profil"); };
   $("#gE")?.addEventListener("click", () => { ses.acilis(); hesapPenceresi("kayit", () => girisSonrasi()); });
+  $("#gA")?.addEventListener("click", async e => { ses.acilis(); e.currentTarget.disabled = true; await appleGiris(() => girisSonrasi()); const b = $("#gA"); if (b) b.disabled = false; });
   $("#gG")?.addEventListener("click", async e => { ses.acilis(); e.currentTarget.disabled = true; await googleGiris(() => girisSonrasi()); const b = $("#gG"); if (b) b.disabled = false; });
 }
 const GOOGLE_SVG = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.8c-.5-1.5-.8-3.1-.8-4.8s.3-3.3.8-4.8l-7.8-6C1 16.5 0 20.1 0 24s1 7.5 2.7 10.8l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>`;
+const APPLE_SVG = `<svg width="16" height="18" viewBox="0 0 814 1000" aria-hidden="true"><path fill="currentColor" d="M788 341c-6 4-108 62-108 190 0 149 131 201 135 202-1 3-21 72-69 142-43 62-88 123-156 123s-86-40-164-40c-77 0-104 41-167 41s-106-57-156-127C45 790 0 668 0 551c0-187 122-287 241-287 64 0 117 42 157 42 38 0 98-45 171-45 28 0 128 3 194 80zM554 158c30-35 51-84 51-133 0-7-1-14-2-19-49 2-106 32-140 72-27 31-52 80-52 129 0 8 1 15 2 18 3 0 8 1 13 1 44 0 99-29 128-68z"/></svg>`;
+const APPLE_BTN = id => H.appleVar?.() ? `<button type="button" class="btn apple block" id="${id}">${APPLE_SVG}${t("gr.apple")}</button>` : "";
+async function appleGiris(sonra) {
+  try { const u = await H.appleIleGiris(aktifDil()); if (u) { toast(t("hs.girildi")); await hakDurumu(); sonra ? await sonra() : route(); } }
+  catch (e) { const k = H.hataAnahtari(e); if (k !== "hs.hata.iptal" && !/1001|cancel/i.test(String(e?.message || e?.code || ""))) toast(t(k) + (k === "hs.hata.genel" ? ` (${H.hataKodu(e)})` : "")); }
+}
 async function googleGiris(sonra) {
   try { const u = await H.googleIleGiris(aktifDil()); if (u) { toast(t("hs.girildi")); await hakDurumu(); sonra ? await sonra() : route(); } }
   catch (e) { const k = H.hataAnahtari(e); if (k !== "hs.hata.iptal") toast(t(k) + (k === "hs.hata.genel" ? ` (${H.hataKodu(e)})` : "")); }
@@ -830,12 +837,12 @@ function hesapSatiri() {
   const u = H.kullanici();
   if (!u) return `<details class="ayar"><summary><span>${t("hs.baslik")}</span><span class="muted small">${t("pr.hesapYok")}</span></summary><div class="stack ayar-ic">
     <p class="small muted">${t("hs.aciklama")}</p>
-    <button class="btn google block" id="hsG">${GOOGLE_SVG}${t("gr.google")}</button>
+    ${APPLE_BTN("hsA")}<button class="btn google block" id="hsG">${GOOGLE_SVG}${t("gr.google")}</button>
     <button class="btn block" id="hsAc">✉︎ ${t("gr.eposta")}</button></div></details>`;
   const gizli = String(u.email || "").replace(/^(.)(.*)(@.*)$/, (m, a, b, c) => a + "•••" + c);
-  return `<details class="ayar"><summary><span>${t("hs.baslik")}</span><span class="muted small">${esc(gizli)}${H.googleHesabi() ? " · Google" : ""}</span></summary><div class="stack ayar-ic">
+  return `<details class="ayar"><summary><span>${t("hs.baslik")}</span><span class="muted small">${esc(gizli)}${H.googleHesabi() ? " · Google" : H.appleHesabi() ? " · Apple" : ""}</span></summary><div class="stack ayar-ic">
     <b style="word-break:break-all">${esc(u.email)}</b>
-    ${u.emailVerified || H.googleHesabi() ? "" : `<p class="small muted">${t("hs.dogrulanmadi")}</p><div class="row"><button class="btn" id="hsDgT">${t("hs.dogrulaTekrar")}</button><button class="btn ghost" id="hsDgY">${t("hs.dogruladim")}</button></div>`}
+    ${u.emailVerified || H.harici() ? "" : `<p class="small muted">${t("hs.dogrulanmadi")}</p><div class="row"><button class="btn" id="hsDgT">${t("hs.dogrulaTekrar")}</button><button class="btn ghost" id="hsDgY">${t("hs.dogruladim")}</button></div>`}
     <button class="btn ghost" id="hsCik">${t("hs.cikis")}</button>
     <button class="btn ghost small" id="hsSil">${t("hs.sil")}</button><div id="hsSilOnay"></div></div></details>`;
 }
@@ -843,11 +850,12 @@ function hesapOlaylari() {
   const hata = e => toast(t(H.hataAnahtari(e)));
   $("#hsAc")?.addEventListener("click", () => hesapPenceresi("giris", () => girisSonrasi(true, "profil")));
   $("#hsG")?.addEventListener("click", () => googleGiris(() => girisSonrasi(true, "profil")));
+  $("#hsA")?.addEventListener("click", () => appleGiris(() => girisSonrasi(true, "profil")));
   $("#hsDgT")?.addEventListener("click", async () => { try { await H.dogrulamaGonder(aktifDil()); toast(t("hs.dogrulaGonderildi")); } catch (e) { hata(e); } });
   $("#hsDgY")?.addEventListener("click", async () => { try { await H.dogrulamaYenile(); route(); } catch (e) { hata(e); } });
   $("#hsCik")?.addEventListener("click", async () => { await H.cikisYap(); store.setKatman("ucretsiz"); store.setBitis(null); try { localStorage.removeItem("logos.kredi"); } catch {} toast(t("hs.cikildi")); route(); });
   $("#hsSil")?.addEventListener("click", () => {
-    $("#hsSilOnay").innerHTML = `<p class="small">${t("hs.silUyari")}</p>${H.googleHesabi() ? "" : `<label class="f">${t("hs.sifre")}<input id="hsSilP" type="password" autocomplete="current-password"></label>`}
+    $("#hsSilOnay").innerHTML = `<p class="small">${t(magazaMetni("hs.silUyari"))}</p>${H.harici() ? "" : `<label class="f">${t("hs.sifre")}<input id="hsSilP" type="password" autocomplete="current-password"></label>`}
       <div class="row"><button class="btn primary" id="hsSilE">${t("pr.silEvet")}</button><button class="btn ghost" id="hsSilH">${t("genel.vazgec")}</button></div>`;
     $("#hsSilE").onclick = async () => {
       $("#hsSilE").disabled = true;
@@ -862,7 +870,7 @@ function hesapOlaylari() {
 function hesapPenceresi(tur = "giris", sonra) {
   const kayit = tur === "kayit";
   openDialog(`<div class="lab">${t("hs.baslik")}</div><h2>${t(kayit ? "hs.kayit" : "hs.giris")}</h2>`, `<form class="stack" id="hsF" style="gap:12px" novalidate>
-    <button type="button" class="btn google block" id="hsGo">${GOOGLE_SVG}${t("gr.google")}</button><div class="ya">${t("gr.yada")}</div>
+    ${APPLE_BTN("hsAp")}<button type="button" class="btn google block" id="hsGo">${GOOGLE_SVG}${t("gr.google")}</button><div class="ya">${t("gr.yada")}</div>
     <label class="f">${t("hs.eposta")}<input id="hsE" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="f">${t("hs.sifre")}<input id="hsP" type="password" autocomplete="${kayit ? "new-password" : "current-password"}" minlength="8" required>${kayit ? `<span class="small muted">${t("hs.sifreKural")}</span>` : ""}</label>
     ${kayit ? `<label class="f">${t("hs.sifreTekrar")}<input id="hsP2" type="password" autocomplete="new-password" minlength="8" required></label>` : ""}
@@ -873,6 +881,7 @@ function hesapPenceresi(tur = "giris", sonra) {
     <button type="button" class="btn ghost block" id="hsGec">${t(kayit ? "hs.girisGec" : "hs.kayitGec")}</button></form>`);
   const msg = m => $("#hsMsg").textContent = m || "";
   $("#hsGo").onclick = async () => { $("#hsGo").disabled = true; $("#dlg").close(); await googleGiris(sonra); };
+  $("#hsAp")?.addEventListener("click", async () => { $("#hsAp").disabled = true; $("#dlg").close(); await appleGiris(sonra); });
   $("#hsGec").onclick = () => hesapPenceresi(kayit ? "giris" : "kayit", sonra);
   $("#hsKs")?.addEventListener("click", () => hukukMetni("kosullar"));
   $("#hsUn")?.addEventListener("click", async () => { const e = $("#hsE").value.trim(); if (!e) return msg(t("hs.hata.eposta"));
@@ -894,7 +903,8 @@ function testOkuma() { try { return localStorage.getItem("logos.testOkuma") || "
 /* ---------- Hediye kodu ---------- */
 const tarihYaz = iso => { try { return new Date(iso).toLocaleDateString(yerelKod(), { day: "numeric", month: "long", year: "numeric" }); } catch { return ""; } };
 function hediyeKutusu() {
-  if (MODE !== "sunucu") return "";
+  // iOS: App Store kuralı 3.1.1 — uygulama içi satın alma dışında kodla içerik açılmaz.
+  if (MODE !== "sunucu" || O.iosMu()) return "";
   return `<details class="hediye"><summary class="small">${t("hd.baslik")}</summary>
     <div class="row" style="gap:8px;margin-top:8px"><input id="hdK" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${t("hd.yer")}" style="flex:1;min-width:0"><button class="btn" id="hdB">${t("hd.btn")}</button></div>
     <p class="small" id="hdM" role="status"></p></details>`;
@@ -936,10 +946,10 @@ function viewProfil(alt) {
      <div><b data-say="${st.seri}">0</b><span>${t("pr.stSeri")}</span></div>
      <div>${st.kart ? `<b class="kucuk">${esc(st.kart.ad)}</b>` : `<b class="kucuk">—</b>`}<span>${t("pr.stKart")}</span></div></section>
    <section class="panel stack natal" id="natal"></section>
-   ${u || !H.hesapAcik() || MODE !== "sunucu" ? "" : `<section class="panel row hesapcagri"><div class="stack" style="gap:2px"><b>${t("pr.hesapBaslik")}</b><span class="small muted">${t("pr.hesapAlt")}</span></div><button class="btn google" id="hsG2">${GOOGLE_SVG}</button></section>`}
+   ${u || !H.hesapAcik() || MODE !== "sunucu" ? "" : `<section class="panel row hesapcagri"><div class="stack" style="gap:2px"><b>${t("pr.hesapBaslik")}</b><span class="small muted">${t(magazaMetni("pr.hesapAlt"))}</span></div><div class="row" style="gap:8px;flex-wrap:nowrap">${H.appleVar?.() ? `<button type="button" class="btn apple" id="hsA2" aria-label="${t("gr.apple")}">${APPLE_SVG}</button>` : ""}<button class="btn google" id="hsG2" aria-label="${t("gr.google")}">${GOOGLE_SVG}</button></div></section>`}
    <section class="panel ayarlar">
      ${hesapSatiri()}
-     <details class="ayar"><summary><span>${t("pr.planHediye")}</span><span class="muted small">${katmanAd(k)}</span></summary><div class="stack ayar-ic">
+     <details class="ayar"><summary><span>${t(magazaMetni("pr.planHediye"))}</span><span class="muted small">${katmanAd(k)}</span></summary><div class="stack ayar-ic">
        ${k !== "ucretsiz" && store.bitis() ? `<span class="small muted">${t("hd.bitis", { t: tarihYaz(store.bitis()) })}</span>` : ""}
        ${u && krediBakiye() > 0 ? `<span class="small">${t("pr.kredi", { n: krediBakiye() })}</span>` : ""}
        <a class="btn" href="#premium">${t("pr.planlar")}</a>${hediyeKutusu()}</div></details>
@@ -969,6 +979,7 @@ function viewProfil(alt) {
   $$("[data-hk]").forEach(b => b.onclick = () => hukukMetni(b.dataset.hk));
   hesapOlaylari();
   $("#hsG2")?.addEventListener("click", () => googleGiris(() => girisSonrasi(true, "profil")));
+  $("#hsA2")?.addEventListener("click", () => appleGiris(() => girisSonrasi(true, "profil")));
   $("#pzK")?.addEventListener("change", e => { const n = { ...store.profil(), pazarlama: { onay: e.target.checked, tarih: e.target.checked ? new Date().toISOString() : "", surum: PAZ_SURUM } };
     store.setProfil(n); profilGonder(n); toast(t(e.target.checked ? "pr.pzAcildi" : "pr.pzKapandi"));
     e.target.closest("details").querySelector("summary .small").textContent = t(e.target.checked ? "pr.acik" : "pr.kapali"); });
@@ -997,31 +1008,35 @@ function viewRehber() {
 }
 
 /* ---------- Planlar ---------- */
+// iOS'ta mağazaya bağlı metinlerin App Store sürümü (anahtar + ".ios"); yoksa ortak metin
+const magazaMetni = k => O.iosMu() && t(k + ".ios") !== k + ".ios" ? k + ".ios" : k;
 let PLAN_DONEM = "aylik"; // Planlar sayfasında seçili dönem: "aylik" | "haftalik"
 function viewPremium(alt) {
   chrome(true, "profil"); const k = store.katman(), u = H.kullanici();
-  let playAbone = false; try { playAbone = localStorage.getItem("logos.play") === "1"; } catch {}
-  const satin = O.odemeVar(), android = !!window.Capacitor?.isNativePlatform?.(), hafta = PLAN_DONEM === "haftalik";
+  let playAbone = false, abMagaza = ""; try { playAbone = localStorage.getItem("logos.play") === "1"; abMagaza = localStorage.getItem("logos.magaza") || "play"; } catch {}
+  const satin = O.odemeVar(), android = !!window.Capacitor?.isNativePlatform?.(), hafta = PLAN_DONEM === "haftalik", ios = O.iosMu();
+  const aboneM = abMagaza === "appstore" ? "pm.iosAbone" : "pm.playAbone", yonetVar = abMagaza === O.magaza();
   // İlk aşamada hizmet yalnızca Türkiye'de: TL fiyat (KDV dahil). Android'de Google Play'in gösterdiği güncel fiyat kullanılır.
   const fiyat = id => id === "ucretsiz" ? t("pm.ucretsiz") : `<span data-fiyat="${id}">${hafta ? t("pm.hafta", { f: FIYAT_TR_HAFTA[id] }) : t("pm.ay", { f: FIYAT_TR[id] })}</span>`;
   const dugme = (id, best) => (id === "ucretsiz" || k === id || playAbone || !satin) ? "" : `<button class="btn ${best ? "primary" : ""} block" data-abone="${id}">${t("pm.aboneOl")}</button>`;
   const deneme = id => id === "altin" && !hafta ? `<span class="chip deneme hidden" data-deneme="altin">✦ ${t("pm.deneme")}</span>` : "";
   const tier = (id, best) => `<div class="tier ${best ? "best" : ""}"><div class="row" style="justify-content:space-between"><h3>${katmanAd(id)}</h3>${k === id ? `<span class="chip on">${t("pm.aktif")}</span>` : best ? `<span class="chip on">${t("pm.onerilen")}</span>` : ""}</div>
-    <div class="pr">${fiyat(id)}</div>${deneme(id)}<ul>${t((hafta && id !== "ucretsiz" ? "pm.ozH." : "pm.oz.") + id).split("|").map(o => `<li>${o}</li>`).join("")}</ul>${dugme(id, best)}</div>`;
+    <div class="pr">${fiyat(id)}</div>${deneme(id)}<ul>${t(magazaMetni((hafta && id !== "ucretsiz" ? "pm.ozH." : "pm.oz.") + id)).split("|").map(o => `<li>${o}</li>`).join("")}</ul>${dugme(id, best)}</div>`;
   const donem = `<div class="donem" role="group">${["aylik", "haftalik"].map(d => `<button class="chip ${PLAN_DONEM === d ? "on" : ""}" data-donem="${d}" aria-pressed="${PLAN_DONEM === d}">${t("pm." + d)}</button>`).join("")}</div>`;
   const kredi = `<section class="panel stack kredi" id="kredi" style="gap:10px"><h3>${t("pm.krediBaslik")}</h3><p class="small muted">${t("pm.krediAlt")}</p>
     ${u && krediBakiye() > 0 ? `<b class="small" id="krB">${t("pm.krediBakiye", { n: krediBakiye() })}</b>` : ""}
     <div class="kpaket">${Object.keys(KREDI_URUN).map(x => `<div class="kp"><b>${t("pm.kredi." + x)}</b><span data-kfiyat="${x}">${FIYAT_KREDI[x]}</span>${satin ? `<button class="btn small block" data-kredi="${x}">${t("pm.krediAl")}</button>` : ""}</div>`).join("")}</div></section>`;
   const onay = satin ? `<label class="check cayma"><input type="checkbox" id="pmCy"> <span class="small">${t("pm.cayma")}</span></label>` : "";
   const altk = satin
-    ? `<section class="panel stack" style="gap:10px">${playAbone ? `<p class="small">${t("pm.playAbone")}</p><button class="btn block" id="pmYonet">${t("pm.yonet")}</button>` : ""}
-        <p class="small muted">${t("pm.kosul", { btn: `<button type="button" class="chip" id="pmKs" style="display:inline;padding:0 6px">${t("hk.kosullar")}</button>` })}</p>
-        <p class="small muted hidden" id="pmDn">${t("pm.denemeNot")}</p>
+    ? `<section class="panel stack" style="gap:10px">${playAbone ? `<p class="small">${t(aboneM)}</p>${yonetVar ? `<button class="btn block" id="pmYonet">${t(magazaMetni("pm.yonet"))}</button>` : ""}` : ""}
+        <p class="small muted">${t(magazaMetni("pm.kosul"), { btn: `<button type="button" class="chip" id="pmKs" style="display:inline;padding:0 6px">${t("hk.kosullar")}</button>` })}</p>
+        ${ios ? `<p class="small muted"><button type="button" class="chip" id="pmGz" style="display:inline;padding:0 6px">${t("hk.gizlilik")}</button></p>` : ""}
+        <p class="small muted hidden" id="pmDn">${t(magazaMetni("pm.denemeNot"))}</p>
         ${u ? `<button class="btn ghost small" id="pmGeri">${t("pm.geriYukle")}</button>` : ""}</section>`
     : `<section class="panel"><p class="small">${t(android ? "pm.yakinda" : "pm.webNot")}</p></section>`;
   $("#view").innerHTML = `<h2>${t("pm.baslik")}</h2>${donem}${tier("ucretsiz")}${tier("gumus")}${tier("altin", true)}${tier("elmas")}
-   ${onay}${altk}${kredi}<section class="panel stack">${hediyeKutusu()}</section>
-   <p class="small muted">${t("pm.notTR")}</p>`;
+   ${onay}${altk}${kredi}${hediyeKutusu() ? `<section class="panel stack">${hediyeKutusu()}</section>` : ""}
+   <p class="small muted">${t(magazaMetni("pm.notTR"))}</p>`;
   hediyeOlay(() => viewPremium());
   if (alt === "kredi") setTimeout(() => $("#kredi")?.scrollIntoView({ block: "start" }), 50);
   $$("[data-donem]").forEach(b => b.onclick = () => { PLAN_DONEM = b.dataset.donem; viewPremium(); });
@@ -1032,8 +1047,9 @@ function viewPremium(alt) {
   });
   if (u && MODE === "sunucu") hakDurumu().then(h => { const e = $("#krB"); if (e) e.textContent = t("pm.krediBakiye", { n: h.kredi || 0 }); });
   $("#pmKs")?.addEventListener("click", () => hukukMetni("kosullar"));
+  $("#pmGz")?.addEventListener("click", () => hukukMetni("gizlilik"));
   $("#pmYonet")?.addEventListener("click", () => O.aboneligiYonet());
-  $("#pmGeri")?.addEventListener("click", async e => { e.currentTarget.disabled = true; const r = await O.geriYukle(); await hakDurumu(); toast(t(r ? "pm.geriYuklendi" : "pm.geriYok")); viewPremium(); });
+  $("#pmGeri")?.addEventListener("click", async e => { e.currentTarget.disabled = true; const r = await O.geriYukle(true); await hakDurumu(); toast(t(r ? "pm.geriYuklendi" : "pm.geriYok")); viewPremium(); });
   // Cayma hakkı onayı (MSY md. 15/1-ğ): satın almadan önce zorunlu; tarih ve metin sürümü sunucuya kaydedilir
   const caymaOnay = () => { const c = $("#pmCy"); if (c?.checked) return { tarih: new Date().toISOString(), surum: CAYMA_SURUM };
     toast(t("pm.caymaGerek")); c?.scrollIntoView({ block: "center" }); c?.focus(); return null; };

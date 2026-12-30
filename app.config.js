@@ -58,6 +58,8 @@ export const CONFIG = {
   // Test için premium kodları sunucuda tanımlanır (README'ye bakın).
   // Google Play abonelikleri (yalnızca Android uygulamasında etkin olur; web'de satın alma yoktur).
   STORE_READY: true,
+  // App Store (iOS) satın almaları. Sunucuda iOS doğrulaması (api/abonelik/dogrula kaynak:"ios") yayında olmalı.
+  IOS_STORE_READY: true,
 
   // AdMob ödüllü reklam (yalnızca Android, Ücretsiz plan). odulluId boşsa reklam gösterilmez.
   // uygulamaId Android projesinde strings.xml > admob_app_id içine de yazılır.

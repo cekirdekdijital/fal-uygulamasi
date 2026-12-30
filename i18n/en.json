@@ -431,7 +431,9 @@
 "pr.stKart": "most drawn card",
 "pr.hesapBaslik": "Keep your readings safe",
 "pr.hesapAlt": "Sign in with Google to keep your profile and history on every device.",
+"pr.hesapAlt.ios": "Sign in with Apple or Google to keep your profile and history on every device.",
 "pr.planHediye": "Plan and gift code",
+"pr.planHediye.ios": "My plan",
 "pr.bildirim": "Email newsletter",
 "pr.acik": "On",
 "pr.kapali": "Off",
@@ -530,5 +532,15 @@
 "nh.saatYok": "Your birth time and place aren't set, so the rising sign and houses weren't calculated; the Moon's position may be off by a few degrees.",
 "nh.evNot": "Houses use the whole-sign system, starting from your rising sign.",
 "nh.uyari": "These interpretations draw on the symbolic language of karmic astrology; they make no claim about past lives or fate and are meant for personal reflection.",
-"nh.bos": "Add your birth date to your profile to see your birth chart."
+"nh.bos": "Add your birth date to your profile to see your birth chart.",
+"gr.apple": "Continue with Apple",
+"pm.iosAbone": "Your subscription is through the App Store. To change or cancel it, manage it in the App Store.",
+"pm.yonet.ios": "Manage subscription in the App Store",
+"pm.notTR.ios": "Prices include VAT. Your subscription is managed through your Apple account and can be cancelled at any time.",
+"pm.not.ios": "Your subscription is managed through your Apple account and can be cancelled at any time.",
+"pm.kosul.ios": "Subscriptions renew automatically every week or every month, depending on the period you choose, and are charged to your Apple account. A subscription renews unless cancelled at least 24 hours before the end of the current period. You can cancel any time in Settings > [your name] > Subscriptions; cancellation takes effect at the end of the paid period. Details: {btn}",
+"pm.denemeNot.ios": "The free trial applies only to the monthly Gold plan and only to your first subscription. If you don't cancel in Settings > [your name] > Subscriptions at least 24 hours before the trial ends, the monthly price is charged.",
+"hs.silUyari.ios": "Your account, profile, reading history and plan details will be permanently deleted. If you have an active subscription, cancel it first in Settings > [your name] > Subscriptions; deleting your account does not cancel it.",
+"pm.playFiyat.ios": "Price shown in the App Store",
+"pm.oz.ucretsiz.ios": "1 reading a day, 2 a week|Short reading|Sky chart: Sun, Moon and rising sign|Card library and sign of the day"
 }

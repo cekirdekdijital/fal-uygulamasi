@@ -1,4 +1,5 @@
-// Hesap sistemi (Firebase Authentication · Google ile giriş + e-posta/şifre).
+// Hesap sistemi (Firebase Authentication · Google ile giriş + Apple ile giriş (yalnızca iOS) + e-posta/şifre).
+// iOS'ta Apple ile giriş yerel pencereyle yapılır; eklentinin verdiği kimlik belgesi ve nonce ile web SDK'sında oturum açılır.
 // Android uygulamasında Google girişi yerel pencereyle yapılır (@capacitor-firebase/authentication eklentisi, skipNativeAuth);
 // eklentinin verdiği Google kimlik belgesiyle web SDK'sında oturum açılır. Web'de açılır pencere (popup) kullanılır.
 // app.config.js içindeki FIREBASE ayarları boşsa hesap sistemi kapalıdır ve uygulama hesapsız (cihaz bazlı) çalışır.
@@ -7,7 +8,7 @@ import { CONFIG } from "../app.config.js";
 
 const SURUM = "12.19.0";
 const URL_ = m => `https://www.gstatic.com/firebasejs/${SURUM}/firebase-${m}.js`;
-let F = null, auth = null, hazirP = null, aktifKullanici = null;
+let F = null, auth = null, hazirP = null, aktifKullanici = null, appleKodu = null;
 const dinleyiciler = new Set();
 
 export const hesapAcik = () => !!CONFIG.FIREBASE?.apiKey;
@@ -16,7 +17,9 @@ function yukle() {
   if (!hesapAcik()) return Promise.resolve(null);
   if (!hazirP) hazirP = (async () => {
     const [app, a] = await Promise.all([import(URL_("app")), import(URL_("auth"))]);
-    F = a; auth = a.getAuth(app.initializeApp(CONFIG.FIREBASE));
+    F = a; const uyg = app.initializeApp(CONFIG.FIREBASE);
+    // iOS (Capacitor) WebView: getAuth() popup/redirect çözücüsü yüzünden takılır; yerel kalıcılıkla başlat.
+    auth = window.Capacitor?.getPlatform?.() === "ios" ? a.initializeAuth(uyg, { persistence: [a.indexedDBLocalPersistence, a.browserLocalPersistence] }) : a.getAuth(uyg);
     await new Promise(r => { let ilk = true; a.onAuthStateChanged(auth, u => { aktifKullanici = u; dinleyiciler.forEach(f => f(u)); if (ilk) { ilk = false; r(); } }); });
     return auth;
   })().catch(e => { console.warn("Firebase yüklenemedi", e); hazirP = null; return null; });
@@ -74,6 +77,21 @@ async function googleKimligi(a) {
   }
   return null;
 }
+// Apple ile giriş (App Store kuralı 4.8: Google girişi sunan iOS uygulaması Apple girişini de sunmalı)
+const iosMu = () => window.Capacitor?.getPlatform?.() === "ios";
+export const appleVar = () => hesapAcik() && iosMu() && !!YEREL();
+async function appleKimligi() {
+  const FA = YEREL(); if (!FA) throw { code: "eklenti-yok" };
+  const r = await FA.signInWithApple({ scopes: ["email", "name"] });
+  const tok = r?.credential?.idToken; if (!tok) throw { code: "auth/popup-closed-by-user" };
+  appleKodu = r.credential.authorizationCode || null; // hesap silinirken Apple belgesini iptal etmek için (kural 5.1.1(v))
+  return new F.OAuthProvider("apple.com").credential({ idToken: tok, rawNonce: r.credential.nonce });
+}
+export async function appleIleGiris(dil) {
+  const a = await hazirla(dil);
+  await F.setPersistence(a, F.browserLocalPersistence);
+  return (await F.signInWithCredential(a, await appleKimligi())).user;
+}
 export async function googleIleGiris(dil) {
   const a = await hazirla(dil);
   await F.setPersistence(a, F.browserLocalPersistence);
@@ -86,6 +104,7 @@ export async function googleIleGiris(dil) {
 // Hassas işlemlerden (hesap silme) önce yeniden doğrulama
 export async function yenidenDogrula(sifre) {
   const a = await yukle(); const u = a?.currentUser; if (!u) return;
+  if (u.providerData.some(x => x.providerId === "apple.com") && appleVar()) return F.reauthenticateWithCredential(u, await appleKimligi());
   if (u.providerData.some(x => x.providerId === "google.com")) {
     const kimlik = await googleKimligi(a);
     if (kimlik) return F.reauthenticateWithCredential(u, kimlik);
@@ -95,8 +114,15 @@ export async function yenidenDogrula(sifre) {
   throw { code: "auth/requires-recent-login" };
 }
 export const googleHesabi = () => !!aktifKullanici?.providerData?.some(x => x.providerId === "google.com");
+export const appleHesabi = () => !!aktifKullanici?.providerData?.some(x => x.providerId === "apple.com");
+// Şifresiz (Google / Apple) hesap: e-posta doğrulaması ve silmede şifre istenmez
+export const harici = () => googleHesabi() || appleHesabi();
 export async function cikisYap() { const a = await yukle(); try { await YEREL()?.signOut(); } catch {} if (a) await F.signOut(a); }
-export async function hesabiSil() { const a = await yukle(); if (a?.currentUser) await F.deleteUser(a.currentUser); }
+export async function hesabiSil() {
+  const a = await yukle(); if (!a?.currentUser) return;
+  if (appleHesabi() && appleKodu && F.revokeAccessToken) { try { await F.revokeAccessToken(a, appleKodu); } catch (e) { console.warn("Apple belgesi iptal edilemedi", e); } }
+  await F.deleteUser(a.currentUser);
+}
 
 // Firebase hata kodunu dil dosyasındaki anahtara çevirir
 // Bilinmeyen hatalarda kısa teknik kod (destek ve hata ayıklama için); son hata cihazda saklanır

@@ -405,7 +405,9 @@
 "pr.stKart": "en sık kart",
 "pr.hesapBaslik": "Okumaların güvende kalsın",
 "pr.hesapAlt": "Google ile giriş yap; profilin ve geçmişin her cihazda seninle olsun.",
+"pr.hesapAlt.ios": "Apple veya Google ile giriş yap; profilin ve geçmişin her cihazda seninle olsun.",
 "pr.planHediye": "Plan ve hediye kodu",
+"pr.planHediye.ios": "Planım",
 "pr.bildirim": "E-posta bülteni",
 "pr.acik": "Açık",
 "pr.kapali": "Kapalı",
@@ -504,5 +506,15 @@
 "nh.saatYok": "Doğum saatin ve yerin girilmediği için yükselen burç ve evler hesaplanmadı; Ay'ın konumu birkaç derece değişebilir.",
 "nh.evNot": "Evler, yükselen burcun bulunduğu burçtan başlayan tam burç sistemiyle gösterilir.",
 "nh.uyari": "Bu değerlendirmeler karma astrolojisinin sembolik diline dayanan yorumlardır; geçmiş yaşam veya kader hakkında bilgi iddiası taşımaz, kişisel farkındalık amaçlıdır.",
-"nh.bos": "Doğum haritanı görmek için profiline doğum tarihini ekle."
+"nh.bos": "Doğum haritanı görmek için profiline doğum tarihini ekle.",
+"gr.apple": "Apple ile devam et",
+"pm.iosAbone": "Aboneliğin App Store üzerinden. Plan değiştirmek ya da iptal etmek için aboneliğini App Store'da yönet.",
+"pm.yonet.ios": "Aboneliği App Store'da yönet",
+"pm.notTR.ios": "Fiyatlara KDV dahildir. Abonelik Apple hesabın üzerinden yönetilir ve istediğin zaman iptal edilebilir.",
+"pm.not.ios": "Abonelik Apple hesabın üzerinden yönetilir ve istediğin zaman iptal edilebilir.",
+"pm.kosul.ios": "Abonelikler seçtiğin döneme göre her hafta ya da her ay otomatik olarak yenilenir ve ödeme Apple hesabından tahsil edilir. Dönem bitmeden en az 24 saat önce iptal edilmezse abonelik yenilenir. İstediğin zaman Ayarlar > [adın] > Abonelikler bölümünden iptal edebilirsin; iptal, ödenen dönemin sonunda geçerli olur. Ayrıntılar: {btn}",
+"pm.denemeNot.ios": "Ücretsiz deneme yalnızca Altın aylık planda ve ilk abonelikte geçerlidir. Deneme bitmeden en az 24 saat önce Ayarlar > [adın] > Abonelikler'den iptal etmezsen aylık ücret alınır.",
+"hs.silUyari.ios": "Hesabın, profilin, okuma geçmişin ve hesabına bağlı plan bilgilerin kalıcı olarak silinecek. Aktif aboneliğin varsa önce Ayarlar > [adın] > Abonelikler'den iptal et; hesabı silmek aboneliği iptal etmez.",
+"pm.playFiyat.ios": "Fiyat App Store'da gösterilir",
+"pm.oz.ucretsiz.ios": "Günde 1, haftada 2 okuma|Kısa okuma|Gök haritası: Güneş, Ay ve yükselen|Kart kütüphanesi ve günün işareti"
 }

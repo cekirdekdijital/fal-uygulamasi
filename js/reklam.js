@@ -9,7 +9,9 @@ const yerelMi = () => !!window.Capacitor?.isNativePlatform?.();
 const AM = () => { const C = window.Capacitor; if (!yerelMi()) return null; return C.Plugins?.AdMob || C.registerPlugin?.("AdMob") || null; };
 // Kullanıcı reklam iznini vermediyse reklam altyapısı hiç başlatılmaz (KVKK açık rıza)
 const izin = () => !!store.profil()?.reklam?.onay;
-export const reklamDestek = () => !!CONFIG.ADMOB?.odulluId && !!AM(); // cihazda reklam gösterilebilir mi (izinden bağımsız)
+// iOS ilk sürümde reklam yok (App Tracking Transparency ve ayrı AdMob uygulaması gerekmesin)
+const iosMu = () => window.Capacitor?.getPlatform?.() === "ios";
+export const reklamDestek = () => !iosMu() && !!CONFIG.ADMOB?.odulluId && !!AM(); // cihazda reklam gösterilebilir mi (izinden bağımsız)
 export const reklamVar = () => reklamDestek() && izin();
 let hazir = null;
 const baslat = () => hazir ||= AM().initialize({}).catch(() => {});
