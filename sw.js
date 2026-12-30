@@ -1,5 +1,5 @@
 // Çevrimdışı önbellek. Dosyaları güncellediğinizde SURUM değerini değiştirin.
-const SURUM = "fal-0.9.11";
+const SURUM = "fal-0.9.11-h19";
 const CEKIRDEK = ["./", "index.html", "app.config.js", "css/app.css", "js/app.js", "js/ai.js", "js/store.js", "js/fx.js", "js/koruyucu.js", "js/i18n.js", "js/hesap.js", "js/odeme.js", "js/reklam.js", "js/bildirim.js", "shared/diller.js", "i18n/tr.json",
   "shared/motor.js", "shared/prompt.js", "shared/gok.js", "shared/natal.js", "shared/harita.js", "data/harita/tr.json", "data/hukuk/tr.json", "shared/katmanlar.js", "shared/kriz.js", "data/deste.json", "manifest.webmanifest", "assets/icons/icon-192.png", "assets/ui/logo.webp",
   ...["S1", "S2", "S3", "S4", "S5", "S6"].map(s => `assets/ui/koruyucular/G-${s}.webp`)];
